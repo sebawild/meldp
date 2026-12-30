@@ -141,6 +141,23 @@
       </item>
     </section>
     <section>
+      <attribute name="id">one-sided-section</attribute>
+      <attribute name="label" translatable="yes">New on One Side</attribute>
+      <item>
+        <attribute name="label" translatable="yes">Only on the _Left</attribute>
+        <attribute name="action">view.folder-only-left</attribute>
+      </item>
+      <item>
+        <attribute name="label" translatable="yes">Only in the _Middle</attribute>
+        <attribute name="action">view.folder-only-middle</attribute>
+        <attribute name="hidden-when">action-disabled</attribute>
+      </item>
+      <item>
+        <attribute name="label" translatable="yes">Only on the _Right</attribute>
+        <attribute name="action">view.folder-only-right</attribute>
+      </item>
+    </section>
+    <section>
       <attribute name="id">custom-filter-section</attribute>
     </section>
     <section>

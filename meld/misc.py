@@ -294,6 +294,11 @@ def read_pipe_iter(
     return Sentinel()()
 
 
+def is_within(path: str, folder: str) -> bool:
+    """Whether a path is that of the folder or of something in it"""
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
 def copy2(src: str, dst: str) -> None:
     """Like shutil.copy2 but ignores chmod errors, and copies symlinks as links
     See [Bug 568000] Copying to NTFS fails

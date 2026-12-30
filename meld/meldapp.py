@@ -24,6 +24,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk
 import meld.accelerators
 import meld.conf
 from meld.conf import _
+from meld.dirdiff import DirDiff
 from meld.filediff import FileDiff
 from meld.meldwindow import MeldWindow
 from meld.preferences import PreferencesDialog
@@ -282,6 +283,13 @@ class MeldApp(Gtk.Application):
             "", "--diff", action="callback", callback=self.diff_files_callback,
             dest="diff", default=[],
             help=_("Create a diff tab for the supplied files or folders"))
+        for side in ("left", "right"):
+            parser.add_option(
+                "", f"--hide-only-{side}", action="store_true", default=False,
+                help={
+                    "left": _("Hide files that are only in the first folder"),
+                    "right": _("Hide files that are only in the last folder"),
+                }[side])
 
         def cleanup():
             if not command_line.get_is_remote():
@@ -400,6 +408,12 @@ class MeldApp(Gtk.Application):
 
                 if options.label:
                     tab.set_labels(options.label)
+
+                if isinstance(tab, DirDiff):
+                    if options.hide_only_left:
+                        tab.set_shows_only_in(0, False)
+                    if options.hide_only_right:
+                        tab.set_shows_only_in(tab.num_panes - 1, False)
 
                 if options.outfile and isinstance(tab, FileDiff):
                     outfile = make_file_from_command_line(options.outfile)

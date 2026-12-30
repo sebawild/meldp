@@ -557,6 +557,12 @@ class DirDiff(Gtk.Box, tree.TreeviewCommon, MeldDoc):
                 GLib.Variant.new_boolean(False)),
             ("folder-normalize-encoding", self.action_ignore_case_change,
                 GLib.Variant.new_boolean(False)),
+            ("folder-only-left", self.action_ignore_case_change,
+                GLib.Variant.new_boolean(True)),
+            ("folder-only-middle", self.action_ignore_case_change,
+                GLib.Variant.new_boolean(True)),
+            ("folder-only-right", self.action_ignore_case_change,
+                GLib.Variant.new_boolean(True)),
         )
         for (name, callback, state) in actions:
             action = Gio.SimpleAction.new_stateful(name, None, state)
@@ -716,6 +722,9 @@ class DirDiff(Gtk.Box, tree.TreeviewCommon, MeldDoc):
         self.state_filters = state_filters
 
         self._scan_in_progress = 0
+        #: For each folder, the number of files and folders in it that aren't
+        #: shown because they are only on this side
+        self._num_hidden = collections.Counter()
 
         self.marked = None
 
@@ -974,6 +983,11 @@ class DirDiff(Gtk.Box, tree.TreeviewCommon, MeldDoc):
         invalid_filenames = []
         whitespace_filenames = []
 
+        for root in self.model.value_paths(self.model.get_iter(rootpath)):
+            for folder in list(self._num_hidden):
+                if misc.is_within(folder, root):
+                    del self._num_hidden[folder]
+
         # TODO: Map these action states to GObject props instead?
         comparison_options = ComparisonOptions(
             ignore_case=self.get_action_state('folder-ignore-case'),
@@ -1162,12 +1176,17 @@ class DirDiff(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             "File filters are in use, so not all files have been scanned.")
         text_filter_qualifier = _(
             "Text filters are in use and may be masking content differences.")
+        one_sided_qualifier = _(
+            "Files and folders that are only on one side are hidden.")
 
         is_shallow = self.props.shallow_comparison
         have_file_filters = any(f.active for f in self.name_filters)
         have_text_filters = any(f.active for f in self.text_filters)
 
         secondary = [shallow_note if is_shallow else identical_note]
+        if self._num_hidden:
+            primary = _("Folders have no other differences")
+            secondary.append(one_sided_qualifier)
         if have_file_filters:
             secondary.append(file_filter_qualifier)
         if not is_shallow and have_text_filters:
@@ -1303,7 +1322,9 @@ class DirDiff(Gtk.Box, tree.TreeviewCommon, MeldDoc):
                                 "Files that are in both of them will be "
                                 "overwritten, with the previous versions in "
                                 "the trash. Other files will stay."
-                            ) % GLib.markup_escape_text(parent_name),
+                            ) % GLib.markup_escape_text(parent_name) + (
+                                "\n" + _("This includes hidden files.")
+                                if self._hides_files_in(src_pane) else ""),
                             buttons=dialog_buttons,
                             messagetype=Gtk.MessageType.WARNING,
                         )
@@ -1660,6 +1681,11 @@ class DirDiff(Gtk.Box, tree.TreeviewCommon, MeldDoc):
 
     def action_swap(self, *args):
         self.folders.reverse()
+        # What's hidden is about the folder, so it goes along with it
+        left, right = "folder-only-left", "folder-only-right"
+        states = self.get_action_state(left), self.get_action_state(right)
+        self.set_action_state(left, GLib.Variant.new_boolean(states[1]))
+        self.set_action_state(right, GLib.Variant.new_boolean(states[0]))
         self.refresh()
 
     def action_delete(self, *args):
@@ -1693,6 +1719,21 @@ class DirDiff(Gtk.Box, tree.TreeviewCommon, MeldDoc):
     def action_ignore_case_change(self, action, value):
         action.set_state(value)
         self.refresh()
+
+    def _get_only_in_action(self, pane: int) -> str:
+        names = ("left", "middle", "right")
+        return "folder-only-" + (
+            names[pane] if pane < self.num_panes - 1 else names[-1])
+
+    def _hides_files_in(self, pane: int) -> bool:
+        return any(f.active for f in self.name_filters) or (
+            not self.get_action_state(self._get_only_in_action(pane)))
+
+    def set_shows_only_in(self, pane: int, value: bool) -> None:
+        """Choose whether to show files and folders that only one pane has"""
+        self.view_action_group.lookup_action(
+            self._get_only_in_action(pane)
+        ).change_state(GLib.Variant.new_boolean(value))
 
     def action_filter_state_change(self, action, value):
         action.set_state(value)
@@ -1735,10 +1776,18 @@ class DirDiff(Gtk.Box, tree.TreeviewCommon, MeldDoc):
                fileslist - array of filename tuples of length len(roots)
         """
         ret = []
+        hidden_panes = [
+            pane for pane in range(self.num_panes)
+            if not self.get_action_state(self._get_only_in_action(pane))]
         regexes = [f.byte_filter for f in self.text_filters if f.active]
         for files in fileslist:
             curfiles = [os.path.join(r, f) for r, f in zip(roots, files)]
             is_present = [os.path.exists(f) for f in curfiles]
+            if is_present.count(True) == 1:
+                only_pane = is_present.index(True)
+                if only_pane in hidden_panes:
+                    self._num_hidden[roots[only_pane]] += 1
+                    continue
             if all(is_present):
                 comparison_result = self.file_compare(curfiles, regexes)
                 if comparison_result in (Same, DodgySame):
@@ -1811,6 +1860,16 @@ class DirDiff(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             format_name_override(f) if i in symlinks else None
             for i, f in enumerate(files)
         ]
+        if self._num_hidden and self.model.iter_parent(it) is None:
+            # Remind the user that there are more files than the ones shown
+            for i, f in enumerate(files):
+                count = sum(
+                    n for folder, n in self._num_hidden.items()
+                    if misc.is_within(folder, f))
+                if count:
+                    name_overrides[i] = _("{name} ({n} hidden)").format(
+                        name=GLib.markup_escape_text(os.path.basename(f)),
+                        n=count)
 
         existing_times = [s.st_mtime for s in stats if s]
         newest_time = max(existing_times) if existing_times else 0
@@ -1904,6 +1963,7 @@ class DirDiff(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             widget.hide()
 
         self.num_panes = num_panes
+        self.set_action_enabled('folder-only-middle', num_panes == 3)
 
     def refresh(self):
         self.set_locations()
