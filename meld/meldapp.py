@@ -63,6 +63,13 @@ class MeldApp(Gtk.Application):
         Gtk.Application.do_startup(self)
         meld.accelerators.register_accels(self)
 
+        if meld.conf.DATADIR_IS_UNINSTALLED:
+            # The names of these icons come with the compiled resources
+            theme = Gtk.IconTheme.get_default()
+            theme.append_search_path(str(meld.conf.DATADIR / "icons"))
+            theme.append_search_path(str(
+                meld.conf.DATADIR.parent / "meld" / "resources" / "icons"))
+
         actions = (
             ("preferences", self.preferences_callback),
             ("help", self.help_callback),
@@ -133,6 +140,7 @@ class MeldApp(Gtk.Application):
         builder = Gtk.Builder.new_from_resource(
             '/org/gnome/meld/ui/about-dialog.ui')
         dialog = builder.get_object('about-dialog')
+        dialog.set_program_name(meld.conf.APPLICATION_NAME)
         dialog.set_version(meld.conf.__version__)
         dialog.set_logo_icon_name(meld.conf.APPLICATION_ID)
         dialog.set_transient_for(self.get_active_window())

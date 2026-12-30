@@ -6,6 +6,9 @@ project(
   license_files : ['COPYING'],
 )
 
+# An installation would get in the way of a regular Meld, and isn't needed
+error('There is nothing to build in this version, see FORK.md')
+
 python = import('python')
 i18n = import('i18n')
 gnome = import('gnome')
@@ -17,7 +20,7 @@ endif
 
 # These requirements are kept in both `bin/meld` and `meson.build`. If you
 # update one, update the other.
-dependency('python3', version : '>= 3.6')
+dependency('python3', version : '>= 3.10')
 dependency('gtk+-3.0', version: '>= 3.22')
 dependency('glib-2.0', version: '>= 2.48')
 dependency('gtksourceview-4', version: '>= 4.0.0')

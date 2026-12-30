@@ -76,7 +76,6 @@ uninstalled = False
 if os.path.exists(os.path.join(melddir, "meld.doap")):
     sys.path[0:0] = [melddir]
     uninstalled = True
-devel = os.path.exists(os.path.join(melddir, ".git"))
 
 if uninstalled:
     # Import system hackery to import conf.py.in without copying it to
@@ -250,7 +249,7 @@ def check_requirements():
     # These requirements are kept in both `bin/meld` and `meson.build`. If you
     # update one, update the other.
     requirements = (
-        Requirement('Python', 'sys', None, 3, 6),
+        Requirement('Python', 'sys', None, 3, 10),
         Requirement('Gtk+', 'Gtk', '3.0', 3, 22),
         Requirement('GLib', 'GLib', '2.0', 2, 48),
         Requirement('GtkSourceView', 'GtkSource', '4', 4, 0),
@@ -268,28 +267,12 @@ def check_requirements():
 def setup_resources():
     from gi.repository import Gio, GtkSource
 
-    resource_filename = meld.conf.APPLICATION_ID + ".gresource"
-    resource_file = os.path.join(meld.conf.DATADIR, resource_filename)
-
-    if not os.path.exists(resource_file) and uninstalled:
-        subprocess.call(
-            [
-                "glib-compile-resources",
-                "--target={}".format(resource_file),
-                "--sourcedir=meld/resources",
-                "--sourcedir=data/icons/hicolor",
-                "meld/resources/meld.gresource.xml",
-            ],
-            cwd=melddir
-        )
-
-    try:
+    if not uninstalled:
+        # Otherwise, see meld.conf.uninstalled() for how to do without it
+        resource_filename = meld.conf.APPLICATION_ID + ".gresource"
+        resource_file = os.path.join(meld.conf.DATADIR, resource_filename)
         resources = Gio.resource_load(resource_file)
         Gio.resources_register(resources)
-    except Exception:
-        # Allow resources to be missing when running uninstalled
-        if not uninstalled:
-            raise
 
     style_path = os.path.join(meld.conf.DATADIR, "styles")
     GtkSource.StyleSchemeManager.get_default().append_search_path(style_path)
@@ -312,7 +295,7 @@ def setup_resources():
 def setup_settings():
     import meld.conf
 
-    schema_path = os.path.join(meld.conf.DATADIR, "org.gnome.meld.gschema.xml")
+    schema_path = os.path.join(meld.conf.DATADIR, "org.gnome.Meld.gschema.xml")
     compiled_schema_path = os.path.join(meld.conf.DATADIR, "gschemas.compiled")
 
     try:
@@ -323,8 +306,14 @@ def setup_settings():
         have_schema = False
 
     if uninstalled and not have_schema:
+        # Debian and Ubuntu always have this tool in a folder of its own, but
+        # only some systems have it in the PATH
+        import glob
+        path = os.pathsep.join([
+            os.environ.get("PATH", os.defpath),
+            *glob.glob("/usr/lib/*/glib-2.0")])
         subprocess.call(["glib-compile-schemas", meld.conf.DATADIR],
-                        cwd=melddir)
+                        cwd=melddir, env={**os.environ, "PATH": path})
 
     import meld.settings
     meld.settings.create_settings()
@@ -333,8 +322,7 @@ def setup_settings():
 def setup_logging():
     log = logging.getLogger()
 
-    # If we're running uninstalled and from Git, turn up the logging level
-    if uninstalled and devel:
+    if meld.conf.IS_DEVEL:
         log.setLevel(logging.INFO)
     else:
         log.setLevel(logging.CRITICAL)
@@ -383,7 +371,7 @@ def setup_glib_logging():
     def silence(message):
         if "Drawing a gadget with negative dimensions" in message:
             return True
-        if "resource overlay" in message:
+        if "GResources overlay" in message:
             return True
         return False
 
