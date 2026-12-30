@@ -1,4 +1,7 @@
 
+This is a modified version of Meld with a view for patches. See
+[FORK.md](FORK.md) for what's different, and how to set it up.
+
 About Meld
 ==========
 
