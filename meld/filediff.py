@@ -2110,6 +2110,7 @@ class FileDiff(Gtk.Box, MeldDoc):
             error_message = True in [m.has_message() for m in self.msgarea_mgr]
             if self.num_panes == 1 or error_message:
                 return
+            hidden_difference = self._find_hidden_difference()
             for index, mgr in enumerate(self.msgarea_mgr):
                 primary = _("Files are identical")
                 secondary_text = None
@@ -2119,29 +2120,13 @@ class FileDiff(Gtk.Box, MeldDoc):
                 # change the text in question.
                 active_filters = any([f.active for f in self.text_filters])
 
-                bufs = self.textbuffer[:self.num_panes]
-                newlines = [b.data.sourcefile.get_newline_type() for b in bufs]
-                different_newlines = not misc.all_same(newlines)
-
                 if active_filters:
                     secondary_text = _("Text filters are being used, and may "
                                        "be masking differences between files. "
                                        "Would you like to compare the "
                                        "unfiltered files?")
-                elif different_newlines:
-                    primary = _("Files differ in line endings only")
-                    secondary_text = _(
-                        "Files are identical except for differing line "
-                        "endings:\n%s")
-
-                    labels = [b.data.label for b in bufs]
-                    newline_types = [
-                        n if isinstance(n, tuple) else (n,) for n in newlines]
-                    newline_strings = []
-                    for label, nl_types in zip(labels, newline_types):
-                        nl_string = ", ".join(NEWLINES[n][1] for n in nl_types)
-                        newline_strings.append("\t%s: %s" % (label, nl_string))
-                    secondary_text %= "\n".join(newline_strings)
+                elif hidden_difference:
+                    primary, secondary_text = hidden_difference
 
                 msgarea = mgr.new_from_text_and_icon(primary, secondary_text)
                 mgr.set_msg_id(FileDiff.MSG_SAME)
@@ -2159,6 +2144,45 @@ class FileDiff(Gtk.Box, MeldDoc):
             for m in self.msgarea_mgr:
                 if m.get_msg_id() == FileDiff.MSG_SAME:
                     m.clear()
+
+    def _find_hidden_difference(self) -> Optional[Tuple[str, str]]:
+        """Explain why files aren't identical even if their text is
+
+        Returns the two parts of a message, or None if there's no difference.
+        """
+        panes = range(self.num_panes)
+        data = [self.textbuffer[pane].data for pane in panes]
+        descriptions = []
+        same_charset = True
+        if all(d.format for d in data):
+            try:
+                formats = [self._get_new_format(pane) for pane in panes]
+            except GLib.Error:
+                return None
+            if misc.all_same([format.content for format in formats]):
+                return None
+            same_charset = misc.all_same([f.charset for f in formats])
+            names = dict(NEWLINES.values())
+            for format in formats:
+                parts = [] if same_charset else [format.charset]
+                parts += [names[newline] for newline in format.newlines]
+                if not format.has_final_newline:
+                    parts.append(_("no newline at the end"))
+                descriptions.append(", ".join(parts) or _("empty file"))
+        else:
+            newlines = [d.sourcefile.get_newline_type() for d in data]
+            if misc.all_same(newlines):
+                return None
+            descriptions = [NEWLINES[newline][1] for newline in newlines]
+
+        details = GLib.markup_escape_text("\n".join(
+            f"\t{d.label}: {text}" for d, text in zip(data, descriptions)))
+        if same_charset:
+            return _("Files differ in line endings only"), _(
+                "Files are identical except for differing line "
+                "endings:\n%s") % details
+        return _("Files differ in encoding only"), _(
+            "Files have the same text in different encodings:\n%s") % details
 
     def _prompt_long_highlighting(self):
 
