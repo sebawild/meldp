@@ -47,6 +47,10 @@ folders = {
     'matchers/merge.py',
     'matchers/myers.py',
   ],
+  'patch': [
+    'patch/__init__.py',
+    'patch/parser.py',
+  ],
   'ui': [
     'ui/__init__.py',
     'ui/bufferselectors.py',
