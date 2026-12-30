@@ -17,9 +17,9 @@
 import enum
 import logging
 import os
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Sequence, Tuple
 
-from gi.repository import Gio, GLib, GObject, GtkSource
+from gi.repository import Gio, GLib, GObject, Gtk, GtkSource
 
 from meld.conf import _
 from meld.settings import bind_settings
@@ -41,6 +41,13 @@ class MeldBuffer(GtkSource.Buffer):
         bind_settings(self)
         self.data = MeldBufferData()
         self.undo_sequence = None
+        #: Marks that get back to their places if a deletion around them is
+        #: undone. Others stay where the text was.
+        self.anchors: Sequence[Gtk.TextMark] = ()
+        #: Where they have to go once the text is back
+        self.displaced_anchors: Sequence[Tuple[Gtk.TextMark, int]] = ()
+        # This comes before everyone else who wants to know about the text
+        self.connect_after("insert-text", _restore_anchors)
 
     def do_begin_user_action(self, *args):
         if self.undo_sequence:
@@ -79,6 +86,12 @@ class MeldBuffer(GtkSource.Buffer):
         return it
 
 
+def _restore_anchors(buf: MeldBuffer, *args: Any) -> None:
+    for mark, offset in buf.displaced_anchors:
+        buf.move_mark(mark, buf.get_iter_at_offset(offset))
+    buf.displaced_anchors = ()
+
+
 class MeldBufferState(enum.Enum):
     EMPTY = "EMPTY"
     LOADING = "LOADING"
@@ -112,6 +125,9 @@ class MeldBufferData(GObject.GObject):
     #: How to turn the text back into a file. None if there's no local file,
     #: or if it can't be read; that's when we rely on GtkSourceView.
     format: Optional[TextFormat]
+    #: Whether saving replaces something that isn't on the screen, and that the
+    #: user may not know about
+    hides_target: bool
 
     @GObject.Signal('file-changed')
     def file_changed_signal(self) -> None:
@@ -139,6 +155,7 @@ class MeldBufferData(GObject.GObject):
         if not same_file:
             # Reloading a file doesn't change where the result has to go
             self._savefile = None
+            self.hides_target = False
         self.gfile = gfile
         if same_file:
             self.label = self._label
@@ -222,6 +239,7 @@ class MeldBufferData(GObject.GObject):
     def savefile(self, value: Optional[Gio.File]) -> None:
         self._savefile = value
         self._remember_target()
+        self.hides_target = bool(value and self._known_content)
 
     @property
     def sourcefile(self):
@@ -230,6 +248,11 @@ class MeldBufferData(GObject.GObject):
     @property
     def gfiletarget(self):
         return self.savefile or self.gfile
+
+    @property
+    def target_content(self) -> Optional[bytes]:
+        """What was in the file that we save to when we last looked at it"""
+        return self._known_content
 
     @property
     def is_special(self):
@@ -315,6 +338,7 @@ class MeldBufferData(GObject.GObject):
     def set_saved(self, format: TextFormat) -> None:
         """Take note of what the file contains now"""
         self.format = format
+        self.hides_target = False
         self._known_content = format.content
         self.encoding = GtkSource.Encoding.get_from_charset(format.charset)
         self.update_mtime()
@@ -436,5 +460,17 @@ class BufferInsertionAction(BufferAction):
 
 
 class BufferDeletionAction(BufferAction):
-    undo = BufferAction.insert
     redo = BufferAction.delete
+
+    def __init__(self, buf, offset, text):
+        super().__init__(buf, offset, text)
+        positions = [
+            (mark, buf.get_iter_at_mark(mark).get_offset())
+            for mark in buf.anchors]
+        self.anchors = [
+            (mark, position) for mark, position in positions
+            if offset <= position <= offset + len(text)]
+
+    def undo(self):
+        self.buffer.displaced_anchors = self.anchors
+        return self.insert()

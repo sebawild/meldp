@@ -22,11 +22,11 @@ import shutil
 import stat
 import sys
 import tempfile
-from typing import List, Tuple
+from typing import List, Sequence, Tuple
 
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from meld import safewrite, tree
+from meld import automerge, safewrite, tree
 from meld.conf import _, ngettext
 from meld.const import MAX_LISTED_FILES
 from meld.externalhelpers import open_files_external
@@ -568,24 +568,31 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
 
             # We create new temp files for other, base and this, and
             # then set the output to the current file.
+            # For Git, we can do the merge ourselves, and then we know about
+            # the conflicts.
+            auto_merge = self.vc.NAME == "Git"
+            middle = tree.CONFLICT_BASE if auto_merge else tree.CONFLICT_MERGED
             if self.props.merge_file_order == "local-merge-remote":
-                conflicts = (tree.CONFLICT_THIS, tree.CONFLICT_MERGED,
-                             tree.CONFLICT_OTHER)
+                conflicts = (tree.CONFLICT_THIS, middle, tree.CONFLICT_OTHER)
                 meta['labels'] = (local_label, None, remote_label)
                 meta['tablabel'] = _("%s (local, merge, remote)") % basename
             else:
-                conflicts = (tree.CONFLICT_OTHER, tree.CONFLICT_MERGED,
-                             tree.CONFLICT_THIS)
+                conflicts = (tree.CONFLICT_OTHER, middle, tree.CONFLICT_THIS)
                 meta['labels'] = (remote_label, None, local_label)
                 meta['tablabel'] = _("%s (remote, merge, local)") % basename
             diffs = [self.vc.get_path_for_conflict(path, conflict=c)
                      for c in conflicts]
             temps = [p for p, is_temp in diffs if is_temp]
             diffs = [p for p, is_temp in diffs]
-            kwargs = {
-                'auto_merge': False,
-                'merge_output': Gio.File.new_for_path(path),
-            }
+            if auto_merge and not self._is_undecided(path, diffs):
+                # Then don't start again, but go on from there
+                diffs[1] = path
+                kwargs = {}
+            else:
+                kwargs = {
+                    'auto_merge': auto_merge,
+                    'merge_output': Gio.File.new_for_path(path),
+                }
             meta['prompt_resolve'] = True
         else:
             remote_label = _("%s — repository") % basename
@@ -610,6 +617,19 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             [Gio.File.new_for_path(d) for d in diffs],
             kwargs,
         )
+
+    @staticmethod
+    def _is_undecided(path: str, versions: Sequence[str]) -> bool:
+        """Whether nobody has worked on the conflicts of a file yet"""
+        contents = []
+        for name in (path, *versions):
+            try:
+                with open(name, "rb") as f:
+                    contents.append(f.read())
+            except OSError:
+                # There's nothing that we could show instead
+                return True
+        return automerge.is_undecided(*contents)
 
     def get_filter_visibility(self) -> Tuple[bool, bool, bool]:
         return False, False, True

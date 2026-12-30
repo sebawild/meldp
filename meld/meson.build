@@ -7,6 +7,7 @@ folders = {
     '__init__.py',
     'accelerators.py',
     'actiongutter.py',
+    'automerge.py',
     'chunkmap.py',
     'const.py',
     'diffgrid.py',

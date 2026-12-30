@@ -20,13 +20,13 @@ import logging
 import math
 import os
 from enum import Enum
-from typing import Optional, Tuple, Type
+from typing import List, Optional, Tuple, Type
 
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, GtkSource
 
 # TODO: Don't from-import whole modules
-from meld import misc, safewrite
-from meld.conf import _
+from meld import automerge, misc, safewrite
+from meld.conf import _, ngettext
 from meld.const import (
     NEWLINES,
     TEXT_FILTER_ACTION_FORMAT,
@@ -40,7 +40,7 @@ from meld.gutterrendererchunk import GutterRendererChunkLines
 from meld.iohelpers import find_shared_parent_path, prompt_save_filename
 from meld.matchers.diffutil import Differ, merged_chunk_order
 from meld.matchers.helpers import CachedSequenceMatcher
-from meld.matchers.merge import AutoMergeDiffer, Merger
+from meld.matchers.merge import Merger
 from meld.meldbuffer import (
     BufferDeletionAction,
     BufferInsertionAction,
@@ -210,7 +210,8 @@ class FileDiff(Gtk.Box, MeldDoc):
     }
 
     # Identifiers for MsgArea messages
-    (MSG_SAME, MSG_SLOW_HIGHLIGHT, MSG_SYNCPOINTS, MSG_LINE_TOO_LONG) = list(range(4))
+    (MSG_SAME, MSG_SLOW_HIGHLIGHT, MSG_SYNCPOINTS, MSG_LINE_TOO_LONG,
+     MSG_CONFLICTS) = list(range(5))
     # Transient messages that should be removed if any file in the
     # comparison gets reloaded.
     TRANSIENT_MESSAGES = {MSG_SAME, MSG_SLOW_HIGHLIGHT}
@@ -263,7 +264,7 @@ class FileDiff(Gtk.Box, MeldDoc):
 
         self.comparison_mode = comparison_mode
         if comparison_mode == FileComparisonMode.AutoMerge:
-            self.differ = AutoMergeDiffer
+            self.differ = automerge.MergeDiffer
         else:
             self.differ = Differ
 
@@ -291,6 +292,13 @@ class FileDiff(Gtk.Box, MeldDoc):
         self._sync_vscroll_lock = False
         self._sync_hscroll_lock = False
         self.linediffer = self.differ()
+        #: The three files of an automatic merge, unless nothing is merged yet
+        self._merged_versions: Optional[List[TextFormat]] = None
+        #: Its conflicts, each with marks for the start and the end
+        self._conflicts: List[Tuple] = []
+        self._num_open_conflicts = 0
+        #: The text in the middle, before the user has changed anything
+        self._start_text = ""
         self.force_highlight = False
         self.force_load = False
 
@@ -1212,6 +1220,11 @@ class FileDiff(Gtk.Box, MeldDoc):
             if focused_pane != -1:
                 self.on_cursor_position_changed(self.textbuffer[focused_pane],
                                                 None, True)
+            if (
+                self.msgarea_mgr[1].get_msg_id() == FileDiff.MSG_CONFLICTS
+                and len(self._find_open_conflicts()) != self._num_open_conflicts
+            ):
+                self._show_open_conflicts()
 
     def _filter_text(self, txt, buf, txt_start_iter, txt_end_iter):
         dimmed_tag = buf.get_tag_table().lookup("dimmed")
@@ -1327,6 +1340,10 @@ class FileDiff(Gtk.Box, MeldDoc):
     def on_delete_event(self):
         self.state = ComparisonState.Closing
         response = self.check_save_modified()
+        if (response == Gtk.ResponseType.APPLY
+                and self.state == ComparisonState.Normal):
+            # There are conflicts left, so this has to stay open
+            response = Gtk.ResponseType.CANCEL
         if response == Gtk.ResponseType.OK:
             meld_settings = get_meld_settings()
             for h in self.settings_handlers:
@@ -1833,6 +1850,9 @@ class FileDiff(Gtk.Box, MeldDoc):
         buffer_text = buf.get_text(start, end, False)
         if buf.data.state == MeldBufferState.LOAD_FINISHED:
             buf.data.set_loaded(buffer_text)
+        if pane == 1:
+            self._merged_versions = None
+            self._start_text = buffer_text
 
         # Don't risk overwriting a more-important "we didn't load the file
         # correctly" message with this semi-helpful "is it binary?" prompt
@@ -1870,24 +1890,161 @@ class FileDiff(Gtk.Box, MeldDoc):
         self.recompute_label()
 
     def _merge_files(self):
-        if self.comparison_mode == FileComparisonMode.AutoMerge:
-            yield _("[%s] Merging files") % self.label_text
-            merger = Merger()
-            step = merger.initialize(self.buffer_filtered, self.buffer_texts)
-            while next(step) is None:
-                yield 1
-            for merged_text in merger.merge_3_files():
-                yield 1
-            self.linediffer.unresolved = merger.unresolved
-            self.textbuffer[1].set_text(merged_text)
-            self.recompute_label()
-        else:
+        if self.comparison_mode != FileComparisonMode.AutoMerge:
             yield 1
+            return
+        yield _("[%s] Merging files") % self.label_text
+        buf = self.textbuffer[1]
+        texts = [b.get_text(*b.get_bounds(), False) for b in self.textbuffer]
+        versions = [b.data.format for b in self.textbuffer]
+        if not all(versions):
+            # For some of them, all we have is their text
+            versions = [
+                TextFormat((text + "\n").encode() if text else b"")
+                for text in texts]
+        if self._merged_versions:
+            # It's one of the other files that was loaded again
+            base = versions[1] = self._merged_versions[1]
+            if [(v.content, v.charset) for v in versions] == [
+                    (v.content, v.charset) for v in self._merged_versions]:
+                self.linediffer.find_conflicts = self._find_open_conflicts
+                self._show_open_conflicts()
+                return
+            if texts[1] != self._start_text:
+                # We don't know any more what belongs to a conflict there
+                self.linediffer.find_conflicts = None
+                self.msgarea_mgr[1].add_dismissable_msg(
+                    'dialog-information-symbolic',
+                    _("The result stays as it is"),
+                    _("Reload it if you want to start the merge again."))
+                return
+            if buf.data.format:
+                buf.data.format = base
+            buf.set_text(base.text)
+            self._start_text = base.text
+            self.undosequence.forget_checkpoint(buf)
+
+        self._merged_versions = None
+        self._conflicts = []
+        for mark in buf.anchors:
+            buf.delete_mark(mark)
+        buf.anchors = []
+        self.linediffer.find_conflicts = None
+        try:
+            merge = automerge.merge(*versions)
+        except automerge.MergeError as err:
+            self.msgarea_mgr[1].add_dismissable_msg(
+                'dialog-warning-symbolic', _("Nothing is merged yet"),
+                GLib.markup_escape_text(str(err)))
+            return
+        if buf.data.format:
+            buf.data.format = merge.format
+        buf.set_text(merge.format.text)
+        self._start_text = merge.format.text
+        self._merged_versions = versions
+        for conflict in merge.conflicts:
+            marks = [
+                buf.create_mark(None, buf.get_iter_at_offset(offset), is_start)
+                for offset, is_start in (
+                    (conflict.start, True), (conflict.end, False))]
+            buf.anchors += marks
+            self._conflicts.append((conflict, *marks))
+        self.linediffer.find_conflicts = self._find_open_conflicts
+        self.undosequence.forget_checkpoint(buf)
+        self.recompute_label()
+
+        for pane, primary, secondary in (
+            (0, _("Left version"), _("Alt+Right takes it over")),
+            (2, _("Right version"), _("Alt+Left takes it over")),
+        ):
+            self.msgarea_mgr[pane].add_dismissable_msg(
+                'dialog-information-symbolic', primary, secondary,
+                self.msgarea_mgr)
+        self._show_open_conflicts()
+
+    def _find_open_conflicts(self) -> List[automerge.ConflictLines]:
+        """Get the conflicts that the user has yet to decide on"""
+        buf = self.textbuffer[1]
+        lines = []
+        for conflict, *marks in self._conflicts:
+            start, end = (buf.get_iter_at_mark(mark) for mark in marks)
+            first, present = conflict.split(
+                buf.get_text(start, end, False), start.starts_line(),
+                end.is_end())
+            if conflict.is_open(present):
+                first += start.get_line()
+                lines.append((
+                    (first, first + len(present)), conflict.left,
+                    conflict.right))
+        return lines
+
+    def _show_open_conflicts(self) -> None:
+        count = len(self._find_open_conflicts())
+        if count:
+            primary = ngettext(
+                "{n} conflict left", "{n} conflicts left", count
+            ).format(n=count)
+            secondary = _("Everything else is merged. Ctrl+K goes to the next one.")
+        elif self._conflicts:
+            primary = _("No conflicts left")
+            secondary = _("Save the result to finish the merge")
+        else:
+            primary = _("Merged without conflicts")
+            secondary = _("Save the result to finish the merge")
+        mgr = self.msgarea_mgr[1]
+        mgr.add_dismissable_msg(
+            'dialog-information-symbolic', primary, secondary,
+            self.msgarea_mgr)
+        mgr.set_msg_id(FileDiff.MSG_CONFLICTS)
+        self._num_open_conflicts = count
+
+    def _confirm_merge(self) -> bool:
+        """Ask whether to save the result of a merge that isn't finished
+
+        For Git, saving the result means that there are no conflicts any more.
+        """
+        buf = self.textbuffer[1]
+        conflicts = self._find_open_conflicts()
+        if conflicts:
+            primary = ngettext(
+                "There’s still {n} conflict", "There are still {n} conflicts",
+                len(conflicts)).format(n=len(conflicts))
+            secondary = _(
+                "What you’re about to save has neither of the two versions "
+                "there, but the text from before both changes.")
+            cancel = _("_Go to Conflict")
+        elif not self._merged_versions and (
+                buf.get_text(*buf.get_bounds(), False) == self._start_text):
+            primary = _("Nothing is merged yet")
+            secondary = _(
+                "What you’re about to save is the text from before both "
+                "changes.")
+            cancel = _("_Cancel")
+        else:
+            return True
+
+        response = misc.modal_dialog(
+            primary=primary, secondary=secondary,
+            buttons=(
+                (cancel, Gtk.ResponseType.CANCEL, None),
+                (_("_Save Anyway"), Gtk.ResponseType.OK,
+                 Gtk.STYLE_CLASS_DESTRUCTIVE_ACTION),
+            ),
+            parent=self, messagetype=Gtk.MessageType.WARNING)
+        if response == Gtk.ResponseType.OK:
+            return True
+        self.state = ComparisonState.Normal
+        if conflicts:
+            middle, _left, _right = conflicts[0]
+            self.move_cursor(1, middle[0])
+        return False
 
     def _diff_files(self, refresh=False):
         yield _("[%s] Computing differences") % self.label_text
         texts = self.buffer_filtered[:self.num_panes]
-        self.linediffer.ignore_blanks = self.props.ignore_blank_lines
+        # Conflicts have to stay exactly as they are
+        self.linediffer.ignore_blanks = (
+            self.props.ignore_blank_lines and not self._conflicts)
         step = self.linediffer.set_sequences_iter(texts)
         while next(step) is None:
             yield 1
@@ -1900,6 +2057,9 @@ class FileDiff(Gtk.Box, MeldDoc):
             chunk, prev, next_ = self.linediffer.locate_chunk(
                 1 if pane is None else pane, 0)
             target_chunk = chunk if chunk is not None else next_
+            if (self.comparison_mode == FileComparisonMode.AutoMerge
+                    and self.linediffer.conflicts):
+                target_chunk = self.linediffer.conflicts[0]
             if target_chunk is not None:
                 self.scheduler.add_task(
                     lambda: self.go_to_chunk(
@@ -1981,6 +2141,13 @@ class FileDiff(Gtk.Box, MeldDoc):
         self.scheduler.add_task(self._diff_files(refresh=True))
 
     def _set_merge_action_sensitivity(self):
+        if self._merged_versions:
+            # Everything is merged that can be, and doing it again would undo
+            # the changes from the other side
+            for name in ('merge-all-left', 'merge-all-right', 'merge-all'):
+                self.set_action_enabled(name, False)
+            return
+
         if self.focus_pane:
             editable = self.focus_pane.get_editable()
             pane_idx = self.textview.index(self.focus_pane)
@@ -2026,7 +2193,7 @@ class FileDiff(Gtk.Box, MeldDoc):
 
         for chunks in need_clearing:
             for i, chunk in enumerate(chunks):
-                if not chunk or chunk.tag != "replace":
+                if not chunk or chunk.tag not in ("replace", "conflict"):
                     continue
                 to_idx = 2 if i == 1 else 0
                 bufs = self.textbuffer[1], self.textbuffer[to_idx]
@@ -2038,7 +2205,7 @@ class FileDiff(Gtk.Box, MeldDoc):
         for chunks in need_highlighting:
             clear = chunks == modified_chunks
             for merge_cache_index, chunk in enumerate(chunks):
-                if not chunk or chunk[0] != "replace":
+                if not chunk or chunk[0] not in ("replace", "conflict"):
                     continue
                 to_pane = 2 if merge_cache_index == 1 else 0
                 bufs = self.textbuffer[1], self.textbuffer[to_pane]
@@ -2046,11 +2213,20 @@ class FileDiff(Gtk.Box, MeldDoc):
 
                 buf_from_iters = chunk.to_iters(buffer_a=bufs[0])
                 buf_to_iters = chunk.to_iters(buffer_b=bufs[1])
+                if clear and chunk[0] == "conflict":
+                    # In a conflict, the middle pane gets highlighted twice.
+                    # So don't wait until the first of them is ready.
+                    if merge_cache_index == 0:
+                        bufs[0].remove_tag(tags[0], *buf_from_iters)
+                    bufs[1].remove_tag(tags[1], *buf_to_iters)
 
                 # We don't use self.buffer_texts here, as removing line
                 # breaks messes with inline highlighting in CRLF cases
                 text1 = bufs[0].get_text(*buf_from_iters, False)
                 textn = bufs[1].get_text(*buf_to_iters, False)
+                if not text1 or not textn:
+                    # That's a conflict where something is only on one side
+                    continue
 
                 # Bail on long sequences, rather than try a slow comparison
                 inline_limit = 20000
@@ -2064,7 +2240,7 @@ class FileDiff(Gtk.Box, MeldDoc):
 
                 def apply_highlight(
                         bufs, tags, start_marks, end_marks, texts, to_pane,
-                        chunk, matches):
+                        chunk, clear, matches):
                     starts = [bufs[0].get_iter_at_mark(start_marks[0]),
                               bufs[1].get_iter_at_mark(start_marks[1])]
                     ends = [bufs[0].get_iter_at_mark(end_marks[0]),
@@ -2135,7 +2311,7 @@ class FileDiff(Gtk.Box, MeldDoc):
                 ]
                 match_cb = functools.partial(
                     apply_highlight, bufs, tags, start_marks, end_marks, (text1, textn),
-                    to_pane, chunk)
+                    to_pane, chunk, clear and chunk[0] != "conflict")
                 self._cached_match.match(text1, textn, match_cb)
 
         self._cached_match.clean(self.linediffer.diff_count())
@@ -2238,6 +2414,9 @@ class FileDiff(Gtk.Box, MeldDoc):
             "Files have the same text in different encodings:\n%s") % details
 
     def _prompt_long_highlighting(self):
+        if self.msgarea_mgr[1].get_msg_id() == FileDiff.MSG_CONFLICTS:
+            # That's more important
+            return
 
         def on_msgarea_highlighting_response(msgarea, respid):
             for mgr in self.msgarea_mgr:
@@ -2303,6 +2482,9 @@ class FileDiff(Gtk.Box, MeldDoc):
     def save_file(self, pane, saveas=False, force_overwrite=False):
         buf = self.textbuffer[pane]
         bufdata = buf.data
+        if (pane == 1 and self.comparison_mode == FileComparisonMode.AutoMerge
+                and not force_overwrite and not self._confirm_merge()):
+            return False
         if saveas or not (bufdata.gfile or bufdata.savefile) \
                 or not bufdata.writable:
             if pane == 0:
@@ -2402,7 +2584,8 @@ class FileDiff(Gtk.Box, MeldDoc):
             if self.meta.get('make_folders'):
                 # A new file from a patch may belong into a new folder
                 os.makedirs(os.path.dirname(path), exist_ok=True)
-            if keep_other_version and os.path.exists(path):
+            if (keep_other_version or self._replaces_other_work(pane)) and (
+                    os.path.exists(path)):
                 safewrite.copy_to_trash(path)
             safewrite.save(path, format.content)
         except (OSError, safewrite.WriteError) as err:
@@ -2419,6 +2602,20 @@ class FileDiff(Gtk.Box, MeldDoc):
             buf.data.connect_monitor()
         buf.data.set_saved(format)
         self._finish_saving(pane)
+
+    def _replaces_other_work(self, pane: int) -> bool:
+        """Whether saving replaces something that isn't on the screen"""
+        data = self.textbuffer[pane].data
+        if not data.hides_target:
+            return False
+        versions = self._merged_versions or [
+            buf.data.format for buf in self.textbuffer[:self.num_panes]]
+        contents = [version.content for version in versions if version]
+        if data.target_content in contents:
+            return False
+        # In a merge, it's normal that this file is full of conflicts
+        return len(contents) < 3 or not automerge.is_undecided(
+            data.target_content, *contents)
 
     def _get_format(self, pane: int) -> TextFormat:
         """Find out how to turn the text of a pane into a file"""
@@ -2498,7 +2695,9 @@ class FileDiff(Gtk.Box, MeldDoc):
         writable = buf.data.writable
         self.recompute_label()
         index = self.textbuffer.index(buf)
-        self.readonlytoggle[index].props.visible = not writable
+        # In a merge, it's only the result that can change
+        self.readonlytoggle[index].props.visible = not writable and (
+            index == 1 or self.comparison_mode != FileComparisonMode.AutoMerge)
         self.set_buffer_editable(buf, writable)
 
     def set_buffer_editable(self, buf, editable):

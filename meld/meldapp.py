@@ -318,8 +318,12 @@ class MeldApp(Gtk.Application):
             dest="outfile", default=None,
             help=_("Set the target file for saving a merge result"))
         parser.add_option(
-            "--auto-merge", None, action="store_true", default=False,
-            help=_("Automatically merge files"))
+            "--auto-merge", None, action="store_true", default=None,
+            help=_("Merge three files as far as there are no conflicts; "
+                   "that’s the default with --output"))
+        parser.add_option(
+            "--no-auto-merge", None, action="store_false", dest="auto_merge",
+            help=_("With --output: start with the file in the middle"))
         parser.add_option(
             "", "--comparison-file", action="store", type="string",
             dest="comparison_file", default=None,
@@ -480,6 +484,9 @@ class MeldApp(Gtk.Application):
 
         for i, paths in enumerate(comparisons):
             auto_merge = options.auto_merge and i == 0
+            if options.auto_merge is None and options.outfile and i == 0:
+                # That's how “git mergetool” calls us
+                auto_merge = len(paths) == 3
             try:
                 files = [make_file_from_command_line(p) for p in paths]
                 tab = self.open_files(

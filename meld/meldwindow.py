@@ -412,7 +412,7 @@ class MeldWindow(Gtk.ApplicationWindow):
         self.notebook.set_current_page(self.notebook.page_num(doc))
         return doc
 
-    def append_filemerge(self, gfiles, merge_output=None):
+    def append_filemerge(self, gfiles, merge_output=None, meta=None):
         if len(gfiles) != 3:
             raise ValueError(
                 _("Need three files to auto-merge, got: %r") %
@@ -423,6 +423,8 @@ class MeldWindow(Gtk.ApplicationWindow):
         doc.set_files(gfiles)
         if merge_output is not None:
             doc.set_merge_output_file(merge_output)
+        if meta is not None:
+            doc.set_meta(meta)
         return doc
 
     def append_diff(
@@ -448,8 +450,9 @@ class MeldWindow(Gtk.ApplicationWindow):
                 _("Cannot compare a mixture of files and directories"))
         elif have_directories:
             return self.append_dirdiff(gfiles, auto_compare)
-        elif auto_merge:
-            return self.append_filemerge(gfiles, merge_output=merge_output)
+        elif auto_merge and not files_are_images(gfiles):
+            return self.append_filemerge(
+                gfiles, merge_output=merge_output, meta=meta)
         else:
             return self.append_filediff(
                 gfiles, merge_output=merge_output, meta=meta)

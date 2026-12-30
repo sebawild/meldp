@@ -70,6 +70,17 @@ Open the comparison as a new tab in an already-running instance.
 Sets the save path for the middle buffer in a three-pane merge view. This is
 useful for loading the middle buffer from one file and saving it to another,
 for example in use as a version control merge helper.
+.br
+With three files, everything that isn't a conflict is already merged, see
+\fB\-\-auto\-merge\fR.
+.TP
+\fB\-\-auto\-merge, \-\-no\-auto\-merge\fR
+.br
+Whether to merge three files as far as Git can do it without a conflict. The
+file in the middle is the version from before both changes, and it's also what
+conflicts start with. Meld asks before saving a result with open conflicts. The
+default is to do so with \fB\-\-output\fR, which is how \fBgit mergetool\fR calls
+Meld.
 .TP
 \fB\-\-patch=<patch>\fR
 .br

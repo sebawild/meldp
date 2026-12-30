@@ -37,6 +37,7 @@ meld/resources/ui/statusbar-menu.ui
 meld/resources/ui/vcview-menus.ui
 meld/resources/ui/vcview.ui
 meld/actiongutter.py
+meld/automerge.py
 meld/const.py
 meld/dirdiff.py
 meld/externalhelpers.py
