@@ -665,6 +665,11 @@ class FileDiff(Gtk.Box, MeldDoc):
 
         if line != self.cursor.line or force:
             chunk, prev, next_ = self.linediffer.locate_chunk(pane, line)
+            if chunk is None and line == buf.get_line_count() - 1:
+                # If there's something missing after the last line, then this
+                # is as close as the cursor can get
+                chunk, prev, next_ = self.linediffer.locate_chunk(
+                    pane, line + 1)
             if chunk != self.cursor.chunk or force:
                 self.cursor.chunk = chunk
                 self.on_current_diff_changed()
@@ -739,7 +744,10 @@ class FileDiff(Gtk.Box, MeldDoc):
                 if not (editable_left or editable_right):
                     # Only this pane can change, so pushing towards the edge
                     # means to bring the change here, as with two panes
-                    push_left, push_right = pull_right, pull_left
+                    push_left = pane == 0 and editable
+                    push_right = pane == 2 and editable
+                    copy_left = pull_right and not is_insert
+                    copy_right = pull_left and not is_insert
             elif pane == 1:
                 chunk0 = self.linediffer.get_chunk(chunk_id, 1, 0)
                 chunk2 = None
@@ -757,6 +765,12 @@ class FileDiff(Gtk.Box, MeldDoc):
                 copy_left = editable_left and left_mid_exists and left_exists
                 copy_right = (
                     editable_right and right_mid_exists and right_exists)
+                if three_way and not (editable_left or editable_right):
+                    # See above
+                    push_left = editable and bool(chunk2)
+                    push_right = editable and bool(chunk0)
+                    copy_left = pull_right and right_mid_exists
+                    copy_right = pull_left and left_mid_exists
 
             # If there is chunk and there are only two panes (#25)
             if self.num_panes == 2:
@@ -906,7 +920,9 @@ class FileDiff(Gtk.Box, MeldDoc):
     def get_action_panes(self, direction, reverse=False):
         src = self._get_focused_pane()
         dst = src + direction
-        if not reverse and not 0 <= dst < self.num_panes:
+        if not reverse and not any(
+                self.textview[pane].get_editable()
+                for pane in (src - 1, src + 1) if 0 <= pane < self.num_panes):
             # See on_current_diff_changed() for when this is possible
             src, dst = src - direction, src
         return (dst, src) if reverse else (src, dst)
@@ -2804,14 +2820,20 @@ class FileDiff(Gtk.Box, MeldDoc):
         dst_start = b1.get_iter_at_line_or_eof(chunk.start_b)
         dst_end = b1.get_iter_at_line_or_eof(chunk.end_b)
         t0 = b0.get_text(src_start, src_end, False)
+        is_deletion = chunk.start_a == chunk.end_a
+        if is_deletion and chunk.end_b >= b1.get_line_count():
+            # See delete_chunk()
+            dst_start.backward_cursor_position()
         mark0 = b1.create_mark(None, dst_start, True)
         b1.begin_user_action()
         b1.delete(dst_start, dst_end)
-        new_end = b1.insert_at_line(chunk.start_b, t0)
+        new_end = (
+            dst_start if is_deletion
+            else b1.insert_at_line(chunk.start_b, t0))
         b1.place_cursor(b1.get_iter_at_line(chunk.start_b))
         b1.end_user_action()
         mark1 = b1.create_mark(None, new_end, True)
-        if chunk.start_a == chunk.end_a:
+        if is_deletion:
             # TODO: Need a more specific colour here; conflict is wrong
             colour = 'conflict'
         else:
