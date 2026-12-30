@@ -33,6 +33,7 @@ folders = {
     'sourceview.py',
     'style.py',
     'task.py',
+    'textformat.py',
     'tree.py',
     'treehelpers.py',
     'undo.py',
