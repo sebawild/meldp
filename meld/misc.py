@@ -40,6 +40,7 @@ from typing import (
 
 from gi.repository import GLib, Gtk
 
+from meld import safewrite
 from meld.conf import _
 
 if TYPE_CHECKING:
@@ -296,16 +297,16 @@ def read_pipe_iter(
 def copy2(src: str, dst: str) -> None:
     """Like shutil.copy2 but ignores chmod errors, and copies symlinks as links
     See [Bug 568000] Copying to NTFS fails
+
+    If this overwrites something, then the previous version is in the trash.
     """
     if os.path.isdir(dst):
         dst = os.path.join(dst, os.path.basename(src))
 
     if os.path.islink(src) and os.path.isfile(src):
-        if os.path.lexists(dst):
-            os.unlink(dst)
-        os.symlink(os.readlink(src), dst)
+        safewrite.replace_by_link(os.readlink(src), dst)
     elif os.path.isfile(src):
-        shutil.copyfile(src, dst)
+        safewrite.replace_file(src, dst)
     else:
         raise OSError("Not a file")
 
@@ -319,10 +320,13 @@ def copy2(src: str, dst: str) -> None:
 def copytree(src: str, dst: str) -> None:
     """Similar to shutil.copytree, but always copies symlinks and doesn't
     error out if the destination path already exists.
+
+    Files that are only in the destination stay there, and the previous
+    versions of those that get overwritten are in the trash.
     """
     # If the source tree is a symlink, duplicate the link and we're done.
     if os.path.islink(src):
-        os.symlink(os.readlink(src), dst)
+        safewrite.replace_by_link(os.readlink(src), dst)
         return
 
     try:
@@ -335,7 +339,7 @@ def copytree(src: str, dst: str) -> None:
         srcname = os.path.join(src, name)
         dstname = os.path.join(dst, name)
         if os.path.islink(srcname):
-            os.symlink(os.readlink(srcname), dstname)
+            safewrite.replace_by_link(os.readlink(srcname), dstname)
         elif os.path.isdir(srcname):
             copytree(srcname, dstname)
         else:

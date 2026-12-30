@@ -182,10 +182,10 @@ class Vc(_vc.Vc):
         exists = [f for f in files if os.path.exists(f)]
         missing = [f for f in files if not os.path.exists(f)]
         if exists:
-            command = [self.CMD, 'checkout']
+            command = [self.CMD, 'checkout', '--']
             runner(command, exists, refresh=True, working_dir=self.root)
         if missing:
-            command = [self.CMD, 'checkout', 'HEAD']
+            command = [self.CMD, 'checkout', 'HEAD', '--']
             runner(command, missing, refresh=True, working_dir=self.root)
 
     def resolve(self, runner, files):

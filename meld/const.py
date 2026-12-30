@@ -36,6 +36,9 @@ NEWLINES = {
     GtkSource.NewlineType.CR: ('\r', _("Mac OS (CR)")),
 }
 
+#: How many files to list in a dialog
+MAX_LISTED_FILES = 12
+
 FILE_FILTER_ACTION_FORMAT = 'folder-custom-filter-{}'
 TEXT_FILTER_ACTION_FORMAT = 'text-custom-filter-{}'
 

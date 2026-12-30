@@ -22,16 +22,17 @@ import shutil
 import stat
 import sys
 import tempfile
-from typing import Tuple
+from typing import List, Tuple
 
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from meld import tree
-from meld.conf import _
+from meld import safewrite, tree
+from meld.conf import _, ngettext
+from meld.const import MAX_LISTED_FILES
 from meld.externalhelpers import open_files_external
 from meld.iohelpers import trash_or_confirm
 from meld.melddoc import MeldDoc
-from meld.misc import error_dialog, read_pipe_iter
+from meld.misc import error_dialog, modal_dialog, read_pipe_iter
 from meld.recent import RecentType
 from meld.settings import bind_settings, settings
 from meld.ui.vcdialogs import CommitDialog, PushDialog
@@ -783,7 +784,51 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
         self.vc.resolve(self.runner, self._get_selected_files())
 
     def action_revert(self, *args):
-        self.vc.revert(self.runner, self._get_selected_files())
+        files = self._get_selected_files()
+        changed = self._find_changed_files(files)
+        if changed:
+            shown = [f"  • {os.path.relpath(path, self.location)}"
+                     for path in changed[:MAX_LISTED_FILES]]
+            if len(changed) > MAX_LISTED_FILES:
+                shown.append("  • …")
+            response = modal_dialog(
+                primary=ngettext(
+                    "Discard the changes in {n} file?",
+                    "Discard the changes in {n} files?", len(changed),
+                ).format(n=len(changed)),
+                secondary="{}\n\n{}".format(
+                    GLib.markup_escape_text("\n".join(shown)),
+                    _("The current versions will be in the trash.")),
+                buttons=(
+                    (_("_Cancel"), Gtk.ResponseType.CANCEL, None),
+                    (_("_Discard"), Gtk.ResponseType.OK,
+                     Gtk.STYLE_CLASS_DESTRUCTIVE_ACTION),
+                ),
+                parent=self, messagetype=Gtk.MessageType.QUESTION)
+            if response != Gtk.ResponseType.OK:
+                return
+        try:
+            for path in changed:
+                safewrite.copy_to_trash(path)
+        except OSError as err:
+            error_dialog(
+                _("Nothing has been changed"),
+                _("Couldn’t put a copy of {file} into the trash.\n\n{error}"
+                  ).format(
+                    file=GLib.markup_escape_text(path),
+                    error=GLib.markup_escape_text(str(err))))
+            return
+        self.vc.revert(self.runner, files)
+
+    def _find_changed_files(self, paths: List[str]) -> List[str]:
+        """Find files with uncommitted changes, also within folders"""
+        self.vc.refresh_vc_state()
+        tops = [os.path.realpath(path) for path in paths]
+        unchanged = (tree.STATE_IGNORED, tree.STATE_NONE, tree.STATE_NORMAL)
+        return sorted(
+            path for path, state in self.vc._tree_cache.items()
+            if state not in unchanged and os.path.isfile(path) and any(
+                path == top or path.startswith(top + os.sep) for top in tops))
 
     def action_delete(self, *args):
         files = self._get_selected_files()

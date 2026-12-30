@@ -1289,17 +1289,21 @@ class DirDiff(Gtk.Box, tree.TreeviewCommon, MeldDoc):
                         dialog_buttons = [
                             (_("_Cancel"), Gtk.ResponseType.CANCEL, None),
                             (
-                                _("_Replace"), Gtk.ResponseType.OK,
+                                _("_Overwrite"), Gtk.ResponseType.OK,
                                 Gtk.STYLE_CLASS_DESTRUCTIVE_ACTION,
                             ),
                         ]
                         replace = misc.modal_dialog(
-                            primary=_("Replace folder “%s”?") % folder_name,
+                            primary=_(
+                                "Copy to the existing folder “%s”?"
+                            ) % folder_name,
                             secondary=_(
                                 "Another folder with the same name already "
                                 "exists in “%s”.\n"
-                                "If you replace the existing folder, all "
-                                "files in it will be lost.") % parent_name,
+                                "Files that are in both of them will be "
+                                "overwritten, with the previous versions in "
+                                "the trash. Other files will stay."
+                            ) % GLib.markup_escape_text(parent_name),
                             buttons=dialog_buttons,
                             messagetype=Gtk.MessageType.WARNING,
                         )
