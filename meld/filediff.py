@@ -425,6 +425,8 @@ class FileDiff(Gtk.Box, MeldDoc):
             buf.connect(
                 'notify::has-selection', self.update_text_actions_sensitivity)
             buf.data.file_changed_signal.connect(self.notify_file_changed)
+            buf.connect("paste-done", self.on_paste_done)
+        self._filled_buffer = None
         self.update_text_actions_sensitivity()
 
         self.findbar = FindBar(self.grid)
@@ -435,6 +437,7 @@ class FileDiff(Gtk.Box, MeldDoc):
         for t in self.textview:
             t.connect("focus-in-event", self.on_current_diff_changed)
             t.connect("focus-out-event", self.on_current_diff_changed)
+            t.connect("paste-clipboard", self.on_textview_paste_clipboard)
             t.connect(
                 "drag_data_received", self.on_textview_drag_data_received)
 
@@ -1898,8 +1901,14 @@ class FileDiff(Gtk.Box, MeldDoc):
             yield i
         for i in self._diff_files():
             yield i
-        focus_pane = 0 if self.num_panes < 2 else 1
+        focus_pane = 0 if self.num_panes < 2 or self._is_blank() else 1
         self.textview[focus_pane].grab_focus()
+
+    def _is_blank(self) -> bool:
+        """Whether this comparison is still waiting for its texts"""
+        return not any(
+            buf.data.gfiletarget or buf.get_char_count()
+            for buf in self.textbuffer[:self.num_panes])
 
     def set_meta(self, meta):
         self.meta = meta
@@ -2108,7 +2117,7 @@ class FileDiff(Gtk.Box, MeldDoc):
                     'dialog-warning-symbolic', primary, '', self.msgarea_mgr)
         elif self.linediffer.sequences_identical():
             error_message = True in [m.has_message() for m in self.msgarea_mgr]
-            if self.num_panes == 1 or error_message:
+            if self.num_panes == 1 or error_message or self._is_blank():
                 return
             hidden_difference = self._find_hidden_difference()
             for index, mgr in enumerate(self.msgarea_mgr):
@@ -2718,9 +2727,27 @@ class FileDiff(Gtk.Box, MeldDoc):
         buffer = self.textbuffer[pane]
         view = self.textview[pane]
 
+        self.on_textview_paste_clipboard(view)
         clipboard = view.get_clipboard(Gdk.SELECTION_CLIPBOARD)
         buffer.paste_clipboard(clipboard, None, view.get_editable())
         view.scroll_to_mark(buffer.get_insert(), 0.1, False, 0, 0)
+
+    def on_textview_paste_clipboard(self, view: Gtk.TextView) -> None:
+        """Take note if someone starts filling a blank comparison"""
+        buf = view.get_buffer()
+        self._filled_buffer = (
+            None if buf.data.gfiletarget or buf.get_char_count() else buf)
+
+    def on_paste_done(self, buf: Gtk.TextBuffer, *args) -> None:
+        """After pasting the first text, go where the second one belongs"""
+        if buf is not self._filled_buffer or not buf.get_char_count():
+            return
+        self._filled_buffer = None
+        for view in self.textview[:self.num_panes]:
+            other = view.get_buffer()
+            if not other.data.gfiletarget and not other.get_char_count():
+                view.grab_focus()
+                break
 
     def copy_chunk(self, src, dst, chunk, copy_up):
         b0, b1 = self.textbuffer[src], self.textbuffer[dst]

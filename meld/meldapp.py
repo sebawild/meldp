@@ -283,6 +283,9 @@ class MeldApp(Gtk.Application):
             "", "--diff", action="callback", callback=self.diff_files_callback,
             dest="diff", default=[],
             help=_("Create a diff tab for the supplied files or folders"))
+        parser.add_option(
+            "", "--blank", action="store_true", default=False,
+            help=_("Start a blank comparison to paste two pieces of text"))
         for side in ("left", "right"):
             parser.add_option(
                 "", f"--hide-only-{side}", action="store_true", default=False,
@@ -315,6 +318,8 @@ class MeldApp(Gtk.Application):
             parser.local_error(_("can’t auto-merge less than 3 files"))
         elif options.auto_merge and any([os.path.isdir(f) for f in args]):
             parser.local_error(_("can’t auto-merge directories"))
+        elif options.blank and args:
+            parser.local_error(_("a blank comparison takes no files"))
 
         if parser.should_exit:
             cleanup()
@@ -371,6 +376,14 @@ class MeldApp(Gtk.Application):
         tab = None
         error = None
         comparisons = [c for c in [args] + options.diff if c]
+
+        if options.blank:
+            if command_line.get_is_remote() and not options.newtab:
+                window = self.new_window()
+            else:
+                window = self.get_active_window()
+            parser.command_line = None
+            return window.append_blank_comparison()
 
         # Every Meld invocation creates at most one window. If there is
         # no existing application, a window is created in do_startup().

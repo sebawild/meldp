@@ -455,7 +455,6 @@
                 <property name="label" translatable="yes">_Blank comparison</property>
                 <property name="use-action-appearance">False</property>
                 <property name="visible">True</property>
-                <property name="sensitive">False</property>
                 <property name="can-focus">True</property>
                 <property name="receives-default">True</property>
                 <property name="use-underline">True</property>

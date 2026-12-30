@@ -69,6 +69,7 @@ class MeldWindow(Gtk.ApplicationWindow):
         actions = (
             ("close", self.action_close),
             ("new-tab", self.action_new_tab),
+            ("new-blank", self.action_new_blank),
             ("stop", self.action_stop),
         )
         for name, callback in actions:
@@ -264,6 +265,9 @@ class MeldWindow(Gtk.ApplicationWindow):
     def action_new_tab(self, action, parameter):
         self.append_new_comparison()
 
+    def action_new_blank(self, action, parameter):
+        self.append_blank_comparison()
+
     def action_close(self, *extra):
         i = self.notebook.get_current_page()
         if i >= 0:
@@ -389,6 +393,12 @@ class MeldWindow(Gtk.ApplicationWindow):
             doc.set_merge_output_file(merge_output)
         if meta is not None:
             doc.set_meta(meta)
+        return doc
+
+    def append_blank_comparison(self) -> FileDiff:
+        """Open a tab for comparing two pieces of text that aren't files"""
+        doc = self.append_filediff([None, None])
+        self.notebook.set_current_page(self.notebook.page_num(doc))
         return doc
 
     def append_filemerge(self, gfiles, merge_output=None):

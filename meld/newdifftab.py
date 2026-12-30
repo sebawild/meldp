@@ -166,6 +166,9 @@ class NewDiffTab(Gtk.Alignment, LabeledObjectMixin):
 
         # File comparison wants None for its paths here. Folder mode
         # needs an actual directory.
+        if self.diff_type == DiffType.Unselected:
+            # That's by far the most likely one
+            self.button_type_file.set_active(True)
         if self.diff_type == DiffType.File:
             gfiles = [None] * self._get_num_paths()
         else:

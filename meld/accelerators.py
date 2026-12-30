@@ -29,6 +29,7 @@ VIEW_ACCELERATORS: Dict[str, Union[str, Sequence[str]]] = {
     'win.gear-menu': 'F10',
     'win.fullscreen': 'F11',
     'win.new-tab': '<Primary>N',
+    'win.new-blank': '<Primary><Shift>N',
     'win.stop': 'Escape',
     # Shared bindings for per-view filter menu buttons
     'view.vc-filter': 'F8',
