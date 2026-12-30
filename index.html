@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>meldp: see what a patch changes before it does</title>
+<meta name="description" content="meldp is a version of the Meld diff viewer that shows what a patch would change in your files, starts a merge with everything in place that isn't a conflict, and is careful with your files. For Ubuntu and other Linux systems.">
+<meta property="og:title" content="meldp">
+<meta property="og:description" content="See what a patch changes before it does. A version of the Meld diff viewer for patches and merges.">
+<meta property="og:image" content="https://www.wild-inter.net/meldp/img/comparison.png">
+<meta property="og:url" content="https://www.wild-inter.net/meldp/">
+<link rel="canonical" href="https://www.wild-inter.net/meldp/">
+<script data-goatcounter="https://wild-inter-net.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+<style>
+@font-face{font-family:texgyrepagella;src:url(fonts/texgyrepagella-regular-webfont.woff2) format("woff2");font-weight:normal;font-style:normal;font-display:swap}
+@font-face{font-family:texgyrepagella;src:url(fonts/texgyrepagella-italic-webfont.woff2) format("woff2");font-weight:normal;font-style:italic;font-display:swap}
+@font-face{font-family:texgyrepagella;src:url(fonts/texgyrepagella-bold-webfont.woff2) format("woff2");font-weight:bold;font-style:normal;font-display:swap}
+@font-face{font-family:epigrafica;src:url(fonts/epigrafica-ortha-webfont.woff2) format("woff2");font-weight:normal;font-style:normal;font-display:swap}
+@font-face{font-family:epigrafica;src:url(fonts/epigrafica-entona-webfont.woff2) format("woff2");font-weight:bold;font-style:normal;font-display:swap}
+:root{
+  --bg:#F5EBD9; --panel:#faf6ed; --ink:#46433A; --ink-strong:#38362e; --ink-soft:#6b675c;
+  --accent:#902015; --link:#821d13; --rule:#b9a793; --rule-soft:#d4c5b4;
+  --body:texgyrepagella,Palatino,"Palatino Linotype","URW Palladio L",serif;
+  --head:epigrafica,Optima,"URW Classico",sans-serif;
+  --mono:"Ubuntu Mono","DejaVu Sans Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-padding-top:1rem}
+body{margin:0;background:var(--bg);color:var(--ink);font:19px/1.5 var(--body);font-kerning:normal;-webkit-text-size-adjust:100%}
+.wrapper{max-width:860px;margin:0 auto;padding:0 30px}
+h1,h2,h3{font-family:var(--head);color:var(--accent);font-weight:bold;letter-spacing:.05em;margin:0 0 15px}
+p,ul,ol,pre,figure,dl{margin:0 0 15px}
+ul{list-style:none;padding:0}
+ul li{position:relative;padding-left:1.45em;margin-bottom:6px}
+ul li::before{content:"▸";position:absolute;left:0;color:var(--accent)}
+a{color:var(--link);text-decoration:none}
+a:hover{color:var(--ink);text-shadow:0 0 5px #d0493b}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+code,kbd,pre{font-family:var(--mono);font-size:.84em}
+kbd{border:1px solid var(--rule);border-bottom-width:2px;border-radius:3px;padding:0 .3em;background:#fcf9f3;color:var(--ink-soft);white-space:nowrap}
+pre{background:var(--panel);border:1px solid var(--rule-soft);border-radius:5px;padding:12px 16px;overflow:auto;line-height:1.45}
+
+header.site{border-top:5px solid var(--ink-strong);border-bottom:1px solid var(--rule-soft);font-family:var(--head);letter-spacing:1.5px}
+header.site .wrapper{display:flex;align-items:center;justify-content:space-between;gap:4px 20px;min-height:56px;flex-wrap:wrap}
+header.site .name{display:flex;align-items:center;gap:10px;font:bold 26px var(--mono);letter-spacing:.02em;color:var(--accent)}
+header.site .name img{width:30px;height:30px}
+header.site nav a{color:var(--ink);margin-left:20px;font-size:17px}
+header.site nav a:first-child{margin-left:0}
+
+.hero{padding:54px 0 26px}
+.hero h1{font-size:2.15rem;line-height:1.2;max-width:26ch}
+.hero .lede{font-size:1.16rem;max-width:36em}
+.btns{display:flex;flex-wrap:wrap;gap:12px;margin:24px 0 6px}
+.btn{font-family:var(--head);letter-spacing:.04em;padding:.42em 1.1em;border-radius:4px;border:1px solid var(--rule);background:#ecddc5;color:var(--ink)}
+.btn.primary{background:var(--accent);border-color:#6d180f;color:#fff}
+.btn:hover{text-shadow:none;border-color:#9c866d;color:var(--ink)} .btn.primary:hover{color:#fff;background:#7c1b11}
+
+figure.shot{margin:26px 0 24px;padding:0}
+figure.shot a{display:block} figure.shot a+a{margin-top:14px}
+figure.shot img{display:block;width:100%;height:auto;border:1px solid var(--rule);border-radius:6px;box-shadow:0 2px 14px #46433a26}
+figcaption{font-size:.875em;color:var(--ink-soft);margin-top:10px}
+
+section{padding:26px 0;border-top:1px solid var(--rule-soft)}
+section h2{font-size:1.45rem}
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:28px}
+.three h3{font-size:1.05rem;margin-bottom:8px}
+.three p{font-size:.95em;margin:0}
+ol.steps{counter-reset:s;list-style:none;padding:0}
+ol.steps li{counter-increment:s;position:relative;padding-left:2.3em;margin-bottom:10px}
+ol.steps li::before{content:counter(s);position:absolute;left:0;top:.08em;width:1.55em;height:1.55em;border-radius:50%;
+  background:var(--accent);color:#fff;font:bold .82em/1.55em var(--head);text-align:center}
+ol.steps pre{margin:8px 0 0}
+dl.keys{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:18px 0}
+dl.keys dt,dl.keys dd{margin:0}
+.note{font-size:.875em;color:var(--ink-soft)}
+
+footer{border-top:1px solid var(--rule-soft);padding:22px 0 40px;font-size:.875em;color:var(--ink-soft)}
+@media (max-width:700px){
+  body{font-size:17px} .wrapper{padding:0 16px} .three{grid-template-columns:1fr;gap:16px}
+  .hero{padding-top:32px} .hero h1{font-size:1.7rem}
+  header.site .wrapper{padding-top:8px;padding-bottom:8px} header.site nav a{margin:0 16px 0 0}
+  dl.keys{grid-template-columns:1fr;gap:2px} dl.keys dd{margin-bottom:8px}
+}
+</style>
+</head>
+<body>
+<header class="site">
+  <div class="wrapper">
+    <span class="name"><img src="img/icon.svg" alt="" width="30" height="30">meldp</span>
+    <nav aria-label="Main">
+      <a href="#patches">Patches</a><a href="#merging">Merging</a><a href="#folders">Folders</a><a href="#install">Install</a>
+      <a href="https://github.com/sebawild/meldp">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrapper">
+  <div class="hero">
+    <h1>See what a patch changes before it does</h1>
+    <p class="lede">meldp is <a href="https://meld.app">Meld</a> with a view for patches. Give it a patch and a folder,
+      and it shows what would change in your files, line by line and word by word. Then apply the patch, or take over
+      single changes as in any other comparison.</p>
+    <div class="btns">
+      <a class="btn primary" href="#install">Install it on Ubuntu</a>
+      <a class="btn" href="https://github.com/sebawild/meldp">Code on GitHub</a>
+    </div>
+    <figure class="shot">
+      <a href="img/list.png"><img src="img/list.png" width="2000" height="660"
+        alt="The view for a patch: a list of five files. Four of them fit; for the last one, it says that one of two hunks needs a look because the file has different text there. There's a button for applying the patch."></a>
+      <a href="img/comparison.png"><img src="img/comparison.png" width="2000" height="1080"
+        alt="One of the files side by side: on the left with the patch, on the right as it is. Changed words are highlighted, and arrows in the middle copy single changes over."></a>
+      <figcaption>A patch from a co-author. Four files can be applied as they are; the fifth needs a look, because the
+        text there has changed in the meantime. Below, one of the files is open: each arrow takes over one
+        change.</figcaption>
+    </figure>
+  </div>
+
+  <section>
+    <div class="three">
+      <div><h3>It finds the place</h3>
+        <p>The patch may be made for another folder than the one you give. meldp looks above and below it, and goes by
+          what the files contain.</p></div>
+      <div><h3>You decide</h3>
+        <p>No file changes just by looking. Apply everything that fits, or go through the files and pick.
+          <kbd>Ctrl+Z</kbd> takes it back.</p></div>
+      <div><h3>It’s still Meld</h3>
+        <p>Files, folders, changes in Git, word differences, text filters, the same keys. It lives next to the Meld
+          that comes with Ubuntu.</p></div>
+    </div>
+  </section>
+
+  <section id="patches">
+    <h2>Patches</h2>
+    <ol class="steps">
+      <li><strong>Open a patch</strong> with a right-click in the file manager, or in a terminal:
+<pre>meldp --patch fix.patch                 # for the current folder
+meldp --patch fix.patch some/folder     # for some other folder or file
+git show some-branch | meldp --patch -  # right out of Git</pre></li>
+      <li><strong>The list says what fits.</strong> The bar at the top shows which folder meldp has found, and lets you
+        choose another one.</li>
+      <li><strong>Look at a file</strong> with <kbd>Return</kbd>. <kbd>Alt+Down</kbd> goes to the next change,
+        <kbd>Alt+Right</kbd> takes it over, and you can edit your file right there. If your version is so different
+        that it takes a decision, there’s a third pane with what the patch expects.</li>
+      <li><strong>Or apply the patch</strong> with <kbd>Ctrl+Return</kbd> to all files that it fits. Files that need a
+        decision stay as they are.</li>
+    </ol>
+    <p class="note">It reads unified diffs, which is what Git and <code>diff -u</code> write.</p>
+  </section>
+
+  <section id="merging">
+    <h2>Only the conflicts are left</h2>
+    <p>As the merge tool for Git, meldp starts with everything in place that Git can merge by itself. What’s left are
+      the conflicts. They are red, with the text from before both changes in the middle.</p>
+    <figure class="shot">
+      <a href="img/merge.png"><img src="img/merge.png" width="2400" height="1120" loading="lazy"
+        alt="Three panes with two versions of a file and the result in the middle, in dark mode. A message says that two conflicts are left. Two places are red, and two others that are already merged are blue."></a>
+      <figcaption>Both sides have changed the same paper. The first and the last sentence are merged already; the two red
+        places need a decision. And yes, that’s dark mode: meldp follows your desktop.</figcaption>
+    </figure>
+    <dl class="keys">
+      <dt><kbd>Ctrl+K</kbd></dt><dd>goes to the next conflict.</dd>
+      <dt><kbd>Alt+Right</kbd> <kbd>Alt+Left</kbd></dt><dd>take the version from the left, or the one from the right.</dd>
+      <dt><kbd>Alt+'</kbd> <kbd>Alt+;</kbd></dt><dd>if you want both: add the one from the left, or the one from the right, below that.</dd>
+    </dl>
+    <p>You can also just edit the text in the middle. If you save while there are still conflicts, meldp asks first,
+      because Git takes a saved file for a finished one.</p>
+  </section>
+
+  <section id="folders">
+    <h2>Folders and snippets</h2>
+    <p>Suppose someone sends you a few changed files for a big folder. In a comparison of the two, almost everything is
+      only on one side: figures, logs, everything that LaTeX leaves behind. The file filters (<kbd>F8</kbd>) can now
+      hide what’s only on the left or only on the right. New files from the other side are still there.</p>
+    <figure class="shot">
+      <a href="img/folder.png"><img src="img/folder.png" width="2000" height="800" loading="lazy"
+        alt="Two folders side by side. The one on the left says that 14 files are hidden. Three changed files are blue, and a new file on the right is green."></a>
+      <figcaption><code>meldp --hide-only-left papers from-anna</code>: what remains are three changed files and a new one.</figcaption>
+    </figure>
+    <p>For two pieces of text that aren’t files, there’s <kbd>Ctrl+Shift+N</kbd>, or <code>meldp --blank</code>: paste,
+      copy the other text, paste.</p>
+  </section>
+
+  <section id="safety">
+    <h2>Careful with your files</h2>
+    <ul>
+      <li>A patch changes either all files that you apply it to or none of them, and only if they are still what you’ve
+        seen.</li>
+      <li>Before a patch, a copy between folders, or <em>Revert</em> overwrites or deletes a file, that file goes to the
+        trash.</li>
+      <li>Saving changes the lines that you’ve edited, and nothing else. Line endings stay as they are.</li>
+      <li>The old version of a file is there until the new one has reached the disk.</li>
+      <li>If another program has changed a file in the meantime, meldp notices that and asks.</li>
+    </ul>
+    <p class="note">The details are in <a href="https://github.com/sebawild/meldp/blob/patch-mode/FORK.md">FORK.md</a>.</p>
+  </section>
+
+  <section id="install">
+    <h2>Install it on Ubuntu</h2>
+<pre>sudo apt install meld git
+git clone -b patch-mode https://github.com/sebawild/meldp
+meldp/install.sh</pre>
+    <p>There’s nothing to compile. Ubuntu’s Meld brings everything that meldp needs, and you can use both side by side.
+      The script adds the command <code>meldp</code> and the entry <em>Meld Patch</em> in the menu, just for you and
+      without root. If your terminal doesn’t know <code>meldp</code> right away, log out and in once. Tested on Ubuntu 24.04 and 26.04.</p>
+    <p>The program runs from the folder that you’ve just cloned, so keep it. <code>git pull</code> in there gets the
+      latest version, and <code>./install.sh --remove</code> undoes the setup.</p>
+    <p>To use it for <code>git mergetool</code> and <code>git difftool</code>:</p>
+<pre>git config --global merge.tool meld
+git config --global mergetool.meld.path ~/.local/bin/meldp
+git config --global diff.tool meld
+git config --global difftool.meld.path ~/.local/bin/meldp</pre>
+    <p class="note">On other Linux systems, the script says what’s missing. It takes Python 3.10, GTK 3 and
+      GtkSourceView 4.</p>
+  </section>
+</main>
+
+<footer>
+  <div class="wrapper">
+    meldp is <a href="https://meld.app">Meld</a> 3.24 by Stephen Kennedy, Kai Willadsen and many others, with changes
+    written by <a href="https://www.wild-inter.net">Sebastian Wild</a> (Algorithms Group, Universität Marburg) with
+    <a href="https://claude.ai">Claude</a>. It isn’t an official version of Meld.
+    Free software under the <a href="https://github.com/sebawild/meldp/blob/patch-mode/COPYING">GNU GPL</a>, version 2
+    or later.
+  </div>
+</footer>
+</body>
+</html>
