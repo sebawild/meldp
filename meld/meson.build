@@ -49,6 +49,8 @@ folders = {
   ],
   'patch': [
     'patch/__init__.py',
+    'patch/applier.py',
+    'patch/matcher.py',
     'patch/parser.py',
   ],
   'ui': [
