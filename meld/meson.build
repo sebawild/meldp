@@ -28,6 +28,7 @@ folders = {
     'patchdialog.py',
     'preferences.py',
     'recent.py',
+    'safewrite.py',
     'settings.py',
     'sourceview.py',
     'style.py',
