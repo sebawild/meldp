@@ -1,7 +1,9 @@
 
 import unittest
+from unittest import mock
 
 from meld.matchers import myers
+from meld.matchers.helpers import CachedSequenceMatcher
 
 
 class MatchersTests(unittest.TestCase):
@@ -54,3 +56,14 @@ class MatchersTests(unittest.TestCase):
             None, a, b, [(3, 2), (8, 6)])
         blocks = matcher.get_matching_blocks()
         self.assertEqual(blocks, r)
+
+
+def test_nothing_happens_after_stopping():
+    scheduler = mock.Mock()
+    matcher = CachedSequenceMatcher(scheduler)
+    callback = mock.Mock()
+    matcher.enqueue_task(("a", "b"), callback)
+    matcher.stop()
+    matcher.enqueue_task(("a", "c"), callback)
+    assert not matcher.check_results()
+    assert scheduler.add_task.call_count == 1

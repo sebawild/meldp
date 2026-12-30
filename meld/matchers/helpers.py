@@ -101,6 +101,9 @@ class CachedSequenceMatcher:
             GLib.idle_add(lambda: self.enqueue_task(texts, cb))
 
     def enqueue_task(self, texts, cb):
+        if not self.tasks:
+            # The comparison has been closed in the meantime
+            return
         if not bool(self.queued_matches):
             self.scheduler.add_task(self.check_results)
         self.queued_matches[self.task_id] = (texts, cb)
@@ -108,6 +111,8 @@ class CachedSequenceMatcher:
         self.task_id += 1
 
     def check_results(self):
+        if not self.results:
+            return False
         try:
             task_id, opcodes = self.results.get(block=True, timeout=0.01)
             texts, cb = self.queued_matches.pop(task_id)
