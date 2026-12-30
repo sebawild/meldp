@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <menu id="patchview-context-menu">
+    <section>
+      <item>
+        <attribute name="label" translatable="yes">_Compare</attribute>
+        <attribute name="action">view.compare</attribute>
+      </item>
+      <item>
+        <attribute name="label" translatable="yes">_Apply to This File…</attribute>
+        <attribute name="action">view.patch-apply-selected</attribute>
+      </item>
+    </section>
+    <section>
+      <item>
+        <attribute name="label" translatable="yes">_Open Externally</attribute>
+        <attribute name="action">view.open-external</attribute>
+      </item>
+      <item>
+        <attribute name="label" translatable="yes">Copy File _Paths</attribute>
+        <attribute name="action">view.copy-file-paths</attribute>
+      </item>
+    </section>
+  </menu>
+</interface>

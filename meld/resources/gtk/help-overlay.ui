@@ -437,6 +437,34 @@
           <object class="GtkShortcutsGroup">
             <property name="visible">True</property>
             <property name="view">file</property>
+            <property name="title" translatable="yes" context="shortcut window">Patches</property>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="accelerator">Return</property>
+                <property name="title" translatable="yes" context="shortcut window">Compare the selected file</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.patch-apply-selected</property>
+                <property name="title" translatable="yes" context="shortcut window">Apply the patch to the selected files</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.patch-apply-all</property>
+                <property name="title" translatable="yes" context="shortcut window">Apply the patch to all files that it fits</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="visible">True</property>
+            <property name="view">file</property>
             <property name="title" translatable="yes" context="shortcut window">Version control comparison</property>
             <child>
               <object class="GtkShortcutsShortcut">

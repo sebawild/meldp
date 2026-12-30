@@ -25,6 +25,8 @@ meld/resources/ui/language-selector.ui
 meld/resources/ui/new-diff-tab.ui
 meld/resources/ui/notebook-label.ui
 meld/resources/ui/patch-dialog.ui
+meld/resources/ui/patchview-menus.ui
+meld/resources/ui/patchview.ui
 meld/resources/ui/path-label.ui
 meld/resources/ui/preferences.ui
 meld/resources/ui/push-dialog.ui
@@ -49,6 +51,7 @@ meld/meldwindow.py
 meld/misc.py
 meld/newdifftab.py
 meld/patchdialog.py
+meld/patchview.py
 meld/preferences.py
 meld/recent.py
 meld/style.py

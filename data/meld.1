@@ -11,6 +11,8 @@
 \fBmeld\fR [options] FILE1 FILE2 [FILE3]
 .br
 \fBmeld\fR [options] DIR1 DIR2 [DIR3]
+.br
+\fBmeld\fR \-\-patch=PATCH [DIR1|FILE1]
 .SH DESCRIPTION
 \fBMeld\fR is a graphical diff viewer and merge application for the GNOME
 desktop.  It supports 2 and 3-file diffs, recursive directory diffs, diffing
@@ -69,6 +71,23 @@ Sets the save path for the middle buffer in a three-pane merge view. This is
 useful for loading the middle buffer from one file and saving it to another,
 for example in use as a version control merge helper.
 .TP
+\fB\-\-patch=<patch>\fR
+.br
+Show what a patch would change in a folder or file, by default in the current
+folder. With \fB\-\fR as patch, read it from standard input. The folder
+doesn't have to be the one that the patch was made for: Meld also looks in the
+folders above, up to the top of the repository, and below. No file changes
+until you apply the patch, or copy single changes over and save them.
+.TP
+\fB\-\-reverse, \-R\fR
+.br
+With \fB\-\-patch\fR, take the patch back out.
+.TP
+\fB\-\-strip=<number>, \-p <number>\fR
+.br
+With \fB\-\-patch\fR, how many leading folders to strip off the names in the
+patch, as for \fBpatch\fR(1). Normally, Meld finds out by itself.
+.TP
 \fB\-\-unified, \-u\fR
 .br
 Ignored for compatibility
@@ -110,6 +129,10 @@ Initiate a recursive 3-way diff between directory DIR1, DIR2, and DIR3.
 .br
 Initiate a diff between FILE1 and FILE2, and a separate diff between FILE3 and
 FILE4.
+.TP
+\fBgit show\fR COMMIT | \fBmeld\fR \-\-patch \-
+.br
+Show what a commit from another branch would change here.
 .SH BUGS
 If you find a bug, please report it at
 https://gitlab.gnome.org/GNOME/meld/issues or mail a description of

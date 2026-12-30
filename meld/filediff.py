@@ -736,6 +736,10 @@ class FileDiff(Gtk.Box, MeldDoc):
                 delete = editable and not is_insert
                 copy_left = editable_left and not (is_insert or is_delete)
                 copy_right = editable_right and not (is_insert or is_delete)
+                if not (editable_left or editable_right):
+                    # Only this pane can change, so pushing towards the edge
+                    # means to bring the change here, as with two panes
+                    push_left, push_right = pull_right, pull_left
             elif pane == 1:
                 chunk0 = self.linediffer.get_chunk(chunk_id, 1, 0)
                 chunk2 = None
@@ -902,6 +906,9 @@ class FileDiff(Gtk.Box, MeldDoc):
     def get_action_panes(self, direction, reverse=False):
         src = self._get_focused_pane()
         dst = src + direction
+        if not reverse and not 0 <= dst < self.num_panes:
+            # See on_current_diff_changed() for when this is possible
+            src, dst = src - direction, src
         return (dst, src) if reverse else (src, dst)
 
     def on_chunk_action_activated(
@@ -1865,11 +1872,14 @@ class FileDiff(Gtk.Box, MeldDoc):
             for buf in self.textbuffer:
                 buf.place_cursor(buf.get_start_iter())
 
-            chunk, prev, next_ = self.linediffer.locate_chunk(1, 0)
+            pane = self.meta.get('focus_pane')
+            chunk, prev, next_ = self.linediffer.locate_chunk(
+                1 if pane is None else pane, 0)
             target_chunk = chunk if chunk is not None else next_
             if target_chunk is not None:
                 self.scheduler.add_task(
-                    lambda: self.go_to_chunk(target_chunk, centered=True),
+                    lambda: self.go_to_chunk(
+                        target_chunk, pane, centered=True),
                     True)
 
         self.queue_draw()
@@ -1901,7 +1911,9 @@ class FileDiff(Gtk.Box, MeldDoc):
             yield i
         for i in self._diff_files():
             yield i
-        focus_pane = 0 if self.num_panes < 2 or self._is_blank() else 1
+        focus_pane = self.meta.get('focus_pane', 1)
+        if self.num_panes < 2 or self._is_blank():
+            focus_pane = 0
         self.textview[focus_pane].grab_focus()
 
     def _is_blank(self) -> bool:
@@ -1916,6 +1928,14 @@ class FileDiff(Gtk.Box, MeldDoc):
         if labels:
             for i, label in enumerate(labels):
                 self.filelabel[i].props.custom_label = label
+
+        # Explanations of what the panes show, given as pairs of a title
+        # and a text for each pane
+        for mgr, message in zip(self.msgarea_mgr, meta.get('messages', ())):
+            primary, secondary = (GLib.markup_escape_text(m) for m in message)
+            mgr.add_dismissable_msg(
+                'dialog-information-symbolic', primary, secondary,
+                self.msgarea_mgr)
 
     def notify_file_changed(self, data):
         try:
@@ -2355,6 +2375,9 @@ class FileDiff(Gtk.Box, MeldDoc):
         path = gfile.get_path()
         buf.data.disconnect_monitor()
         try:
+            if self.meta.get('make_folders'):
+                # A new file from a patch may belong into a new folder
+                os.makedirs(os.path.dirname(path), exist_ok=True)
             if keep_other_version and os.path.exists(path):
                 safewrite.copy_to_trash(path)
             safewrite.save(path, format.content)

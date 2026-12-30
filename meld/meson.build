@@ -26,6 +26,7 @@ folders = {
     'misc.py',
     'newdifftab.py',
     'patchdialog.py',
+    'patchview.py',
     'preferences.py',
     'recent.py',
     'safewrite.py',

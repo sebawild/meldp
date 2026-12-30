@@ -36,6 +36,8 @@
     <file>ui/new-diff-tab.ui</file>
     <file>ui/notebook-label.ui</file>
     <file>ui/patch-dialog.ui</file>
+    <file>ui/patchview-menus.ui</file>
+    <file>ui/patchview.ui</file>
     <file>ui/path-label.ui</file>
     <file>ui/preferences.ui</file>
     <file>ui/push-dialog.ui</file>

@@ -53,6 +53,9 @@ VIEW_ACCELERATORS: Dict[str, Union[str, Sequence[str]]] = {
     'view.folder-copy-left': '<Alt>Left',
     'view.folder-copy-right': '<Alt>Right',
     'view.folder-delete': 'Delete',
+    # Patch actions
+    'view.patch-apply-all': '<control>Return',
+    'view.patch-apply-selected': '<Alt>Right',
     # Version control actions
     'view.vc-commit': '<Primary>M',
     'view.vc-console-visible': 'F9',

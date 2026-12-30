@@ -52,6 +52,10 @@ meld-vc-view {
     -gtk-key-bindings: ChunkMovementBindings;
 }
 
+meld-patch-view {
+    -gtk-key-bindings: ChunkMovementBindings;
+}
+
 @binding-set MeldFindbarBindings {
     bind "<Shift>Return" { "activate-secondary" () };
 }

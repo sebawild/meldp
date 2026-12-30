@@ -189,6 +189,40 @@ class MeldApp(Gtk.Application):
                 _("wrong number of arguments supplied to --diff"))
         parser.values.diff.append(diff_files_args)
 
+    def read_patch_args(self, command_line, options, args):
+        """Turn the command line options for patches into what a tab needs"""
+        cwd = command_line.get_cwd()
+        result = {
+            "target": os.path.join(cwd, *args),
+            "is_default": not args,
+            "strip": options.strip,
+            "reverse": options.reverse,
+            "auto_compare": options.auto_compare,
+        }
+        if options.strip is not None and options.strip < 0:
+            raise ValueError(_("can’t strip %d folders") % options.strip)
+        if options.patch == "-":
+            stream = command_line.get_stdin()
+            data = bytearray()
+            while stream:
+                chunk = stream.read_bytes(1 << 20, None).get_data()
+                if not chunk:
+                    break
+                data += chunk
+            if not data:
+                raise ValueError(_("there’s no patch in the standard input"))
+            result["data"] = bytes(data)
+        else:
+            path = os.path.join(cwd, os.path.expanduser(options.patch))
+            if not os.path.isfile(path):
+                raise ValueError(_("there’s no patch “%s”") % options.patch)
+            result["patch_file"] = Gio.File.new_for_path(path)
+            if not args:
+                result["fallback_target"] = os.path.dirname(path)
+        if not os.path.isdir(os.path.dirname(result["target"])):
+            raise ValueError(_("there’s no folder “%s”") % args[0])
+        return result
+
     def parse_args(self, command_line):
         usages = [
             ("", _("Start with an empty window")),
@@ -198,6 +232,9 @@ class MeldApp(Gtk.Application):
              _("Start a 2- or 3-way file comparison")),
             ("<%s> <%s> [<%s>]" % ((_("folder"),) * 3),
              _("Start a 2- or 3-way folder comparison")),
+            ("--patch <%s> [<%s|%s>]" % (
+                _("patch"), _("folder"), _("file")),
+             _("Show what a patch would do, and apply it on request")),
         ]
         pad_args_fmt = "%-" + str(max([len(s[0]) for s in usages])) + "s %s"
         usage_lines = ["  %prog " + pad_args_fmt % u for u in usages]
@@ -293,6 +330,18 @@ class MeldApp(Gtk.Application):
                     "left": _("Hide files that are only in the first folder"),
                     "right": _("Hide files that are only in the last folder"),
                 }[side])
+        parser.add_option(
+            "", "--patch", action="store", type="string", default=None,
+            help=_("Show what this patch would do to a folder or file, by "
+                   "default the current folder; “-” is standard input"))
+        parser.add_option(
+            "-p", "--strip", action="store", type="int", default=None,
+            help=_("With --patch: number of leading folders to strip off the "
+                   "names in the patch, as in “patch -p1”; normally found "
+                   "automatically"))
+        parser.add_option(
+            "-R", "--reverse", action="store_true", default=False,
+            help=_("With --patch: take the patch back out"))
 
         def cleanup():
             if not command_line.get_is_remote():
@@ -318,8 +367,14 @@ class MeldApp(Gtk.Application):
             parser.local_error(_("can’t auto-merge less than 3 files"))
         elif options.auto_merge and any([os.path.isdir(f) for f in args]):
             parser.local_error(_("can’t auto-merge directories"))
-        elif options.blank and args:
+        elif options.blank and (args or options.patch is not None):
             parser.local_error(_("a blank comparison takes no files"))
+        elif options.patch is not None and len(args) > 1:
+            parser.local_error(_(
+                "a patch needs a single folder or file (got %d)") % len(args))
+        elif options.patch is None and (
+                options.reverse or options.strip is not None):
+            parser.local_error(_("--strip and --reverse need --patch"))
 
         if parser.should_exit:
             cleanup()
@@ -377,13 +432,28 @@ class MeldApp(Gtk.Application):
         error = None
         comparisons = [c for c in [args] + options.diff if c]
 
-        if options.blank:
+        if options.patch is not None or options.blank:
+            patch_args = {}
+            if options.patch is not None:
+                try:
+                    patch_args = self.read_patch_args(
+                        command_line, options, args)
+                except ValueError as err:
+                    parser.local_error(str(err))
+                    cleanup()
+                    return parser.exit_status
             if command_line.get_is_remote() and not options.newtab:
                 window = self.new_window()
             else:
                 window = self.get_active_window()
+            if options.blank:
+                tab = window.append_blank_comparison()
+            else:
+                tab = window.append_patchview(**patch_args)
+                window.notebook.set_current_page(
+                    window.notebook.page_num(tab))
             parser.command_line = None
-            return window.append_blank_comparison()
+            return tab
 
         # Every Meld invocation creates at most one window. If there is
         # no existing application, a window is created in do_startup().

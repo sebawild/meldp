@@ -36,6 +36,7 @@ from meld.melddoc import ComparisonState, MeldDoc
 from meld.menuhelpers import replace_menu_section
 from meld.misc import guess_if_remote_x11
 from meld.newdifftab import NewDiffTab
+from meld.patchview import PatchView
 from meld.recent import RecentType, recent_comparisons
 from meld.settings import get_meld_settings
 from meld.task import LifoScheduler
@@ -345,6 +346,7 @@ class MeldWindow(Gtk.ApplicationWindow):
         # cycling through X pages when X diffs are initiated.
         if isinstance(self.current_doc(), DirDiff) or \
            isinstance(self.current_doc(), VcView) or \
+           isinstance(self.current_doc(), PatchView) or \
            isinstance(page, NewDiffTab):
             self.notebook.set_current_page(self.notebook.page_num(page))
 
@@ -462,6 +464,32 @@ class MeldWindow(Gtk.ApplicationWindow):
         if auto_compare:
             doc.scheduler.add_task(doc.auto_compare)
         return doc
+
+    def append_patchview(
+        self,
+        target: str,
+        *,
+        auto_compare: bool = False,
+        **kwargs: Any,
+    ) -> PatchView:
+        """Open a tab that shows what a patch would do
+
+        See `PatchView.set_patch()` for the other parameters.
+        """
+        doc = PatchView()
+        self._append_page(doc)
+        if auto_compare:
+            doc.auto_compare()
+        doc.set_patch(target, **kwargs)
+        return doc
+
+    def append_patch_for_folder(
+            self, gfiles: Sequence[Optional[Gio.File]]) -> PatchView:
+        """Open a tab for a patch and a folder, by default the patch's own"""
+        patch_file, folder = gfiles
+        target = (folder or patch_file.get_parent()).get_path()
+        return self.append_patchview(
+            target, is_default=not folder, patch_file=patch_file)
 
     def append_recent(self, uri):
         comparison_type, gfiles = recent_comparisons.read(uri)

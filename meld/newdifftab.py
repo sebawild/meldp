@@ -29,6 +29,7 @@ class DiffType(enum.IntEnum):
     File = 0
     Folder = 1
     Version = 2
+    Patch = 3
 
     def supports_blank(self):
         return self in (self.File, self.Folder)
@@ -52,6 +53,7 @@ class NewDiffTab(Gtk.Alignment, LabeledObjectMixin):
     button_new_blank = Gtk.Template.Child()
     button_type_dir = Gtk.Template.Child()
     button_type_file = Gtk.Template.Child()
+    button_type_patch = Gtk.Template.Child()
     button_type_vc = Gtk.Template.Child()
     choosers_notebook = Gtk.Template.Child()
     dir_chooser0 = Gtk.Template.Child()
@@ -62,23 +64,27 @@ class NewDiffTab(Gtk.Alignment, LabeledObjectMixin):
     file_chooser1 = Gtk.Template.Child()
     file_chooser2 = Gtk.Template.Child()
     file_three_way_checkbutton = Gtk.Template.Child()
+    patch_chooser0 = Gtk.Template.Child()
+    patch_chooser1 = Gtk.Template.Child()
     vc_chooser0 = Gtk.Template.Child()
 
     def __init__(self, parentapp):
         super().__init__()
         map_widgets_into_lists(
             self,
-            ["file_chooser", "dir_chooser", "vc_chooser"]
+            ["file_chooser", "dir_chooser", "vc_chooser", "patch_chooser"]
         )
         self.button_types = [
             self.button_type_file,
             self.button_type_dir,
             self.button_type_vc,
+            self.button_type_patch,
         ]
         self.diff_methods = {
             DiffType.File: parentapp.append_filediff,
             DiffType.Folder: parentapp.append_dirdiff,
             DiffType.Version: parentapp.append_vcview,
+            DiffType.Patch: parentapp.append_patch_for_folder,
         }
         self.diff_type = DiffType.Unselected
 
@@ -141,15 +147,21 @@ class NewDiffTab(Gtk.Alignment, LabeledObjectMixin):
             )
             three_way = three_way_buttons[self.diff_type].get_active()
             num_paths = 3 if three_way else 2
+        elif self.diff_type == DiffType.Patch:
+            num_paths = 2
         else:  # DiffType.Version
             num_paths = 1
         return num_paths
 
     @Gtk.Template.Callback()
     def on_button_compare_clicked(self, *args):
-        type_choosers = (self.file_chooser, self.dir_chooser, self.vc_chooser)
+        type_choosers = (
+            self.file_chooser, self.dir_chooser, self.vc_chooser,
+            self.patch_chooser)
         choosers = type_choosers[self.diff_type][:self._get_num_paths()]
         compare_gfiles = [chooser.get_file() for chooser in choosers]
+        if self.diff_type == DiffType.Patch and not compare_gfiles[0]:
+            return
 
         compare_kwargs = {}
 
