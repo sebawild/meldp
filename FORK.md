@@ -1,19 +1,24 @@
-# Meld Patch
+# meldp
 
-This is [Meld](https://meld.app) 3.24.1 with a view for patches, a filter for
-files that exist on one side only, quicker blank comparisons, and safer ways
-to write files. The command is `meldp`. It lives next to a regular Meld, which
-it doesn't touch.
+This is [Meld](https://meld.app) 3.24.1 with a view for patches, merges that
+start with everything in place that isn't a conflict, a filter for files that
+exist on one side only, quicker blank comparisons, and safer ways to write
+files. The command is `meldp`. It lives next to a regular Meld, which it
+doesn't touch.
 
 ## Setup
 
-    ./install.sh            # for the current user, no root needed
-    ./install.sh --remove   # undo that
+    sudo apt install meld git
+    git clone -b patch-mode https://github.com/sebawild/meldp
+    meldp/install.sh            # for the current user, no root needed
 
-There's nothing to build: Meld runs from this folder, so keep it. If you have
-Ubuntu's Meld, then you already have everything that it needs; otherwise, the
-script says what's missing. Both versions share their settings, such as fonts
-and filters.
+There's nothing to build: the program runs from this folder, so keep it.
+Ubuntu's Meld brings everything that it needs; on other systems, the script
+says what's missing. Both versions share their settings, such as fonts and
+filters.
+
+To get the latest version, use `git pull` in this folder. To undo the setup,
+use `./install.sh --remove`.
 
 ## Patches
 
@@ -44,6 +49,31 @@ Applying the patch leaves such files alone.
 Only unified diffs work, which is what Git and `diff -u` write. Changes to
 symbolic links and submodules and the combined diffs of merge commits are
 listed, but you have to apply them yourself.
+
+## Merging
+
+    git config --global merge.tool meld
+    git config --global mergetool.meld.path ~/.local/bin/meldp
+
+Then `git mergetool` starts with everything in place that Git can merge by
+itself, and only the conflicts are left for you. They are red, with the text
+from before both changes in the middle.
+
+* Ctrl+K goes to the next conflict.
+* Alt+Right takes the left version, Alt+Left takes the right one.
+* To keep both, take one, and then add the other one below it: Alt+; for the
+  right version, Alt+' for the left one. With the mouse, that's Ctrl+click on
+  its arrow.
+* Or edit the text in the middle.
+
+What counts as a conflict is up to Git, and that includes changes to lines next
+to each other. The message at the top tells how many conflicts are left. If you
+save before you've decided on all of them, Meld asks first, because Git takes a
+saved file for a finished one.
+
+It works the same way when you open a file with conflicts from the version
+control view. If you've already started to edit the file, you get your own
+version in the middle instead.
 
 ## Folders
 
@@ -80,6 +110,8 @@ about its dark mode, there's *Prefer dark theme* in the preferences.
   endings and a missing newline at the end stay as they are.
 * Meld compares contents before overwriting a file, so it notices if someone
   else has changed it, also on network drives and in `git mergetool`.
+* If the output of a merge already has something in it that Git hasn't written,
+  it goes to the trash before the result replaces it.
 * A file that couldn't be loaded completely can't be saved under its name.
   Regular Meld truncates it.
 * *Revert* during `git mergetool` doesn't lose the merge any more. In regular
@@ -93,23 +125,24 @@ the old way.
 
 ## Git
 
-    git config --global mergetool.meld.path ~/.local/bin/meldp
+For `git mergetool`, see *Merging* above. Similarly, this makes
+`git difftool -t meld` use this version:
+
     git config --global difftool.meld.path ~/.local/bin/meldp
 
-makes `git mergetool -t meld` and `git difftool -t meld` use this version.
-Without these settings, they use the regular one again.
+Without these settings, Git uses the regular Meld again.
 
 ## The changes
 
     git log --reverse --stat origin/meld-3-24..
 
-lists them in an order that's meant for reading. What's new is mostly in new
-files. The code for patches in `meld/patch/` doesn't need GTK, and can be
-tried out without the interface:
+lists them in an order that's meant for reading. The branch `meld-3-24` is
+Meld as it is. What's new is mostly in new files. The code for patches in
+`meld/patch/` doesn't need GTK, and can be tried out without the interface:
 
     python3 -m meld.patch fix.patch some/folder
 
-To run the tests, use `python3 -m pytest test`. To put these commits on top of
-a newer version of Meld 3.24:
+To run the tests, use `python3 -m pytest test`. To bring in changes from a newer
+version of Meld 3.24:
 
-    git pull --rebase origin meld-3-24
+    git pull --no-rebase https://gitlab.gnome.org/GNOME/meld.git meld-3-24

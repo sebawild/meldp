@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 __package__ = "meld"
-__version__ = "3.24.1+patch1"
+__version__ = "3.24.1+patch2"
 
 # This version can live next to a regular Meld: with another ID, neither of
 # them opens the other one's comparisons. They do share their settings.

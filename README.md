@@ -1,6 +1,18 @@
 
-This is a modified version of Meld with a view for patches. See
-[FORK.md](FORK.md) for what's different, and how to set it up.
+meldp
+=====
+
+This is a modified version of [Meld](https://meld.app). It shows what a patch
+would change, starts a merge with everything in place that isn't a conflict,
+and is careful with your files. There are some pictures on
+[wild-inter.net/meldp](https://www.wild-inter.net/meldp).
+
+    sudo apt install meld git
+    git clone -b patch-mode https://github.com/sebawild/meldp
+    meldp/install.sh
+
+[FORK.md](FORK.md) has the details. What follows is about Meld itself.
+
 
 About Meld
 ==========
