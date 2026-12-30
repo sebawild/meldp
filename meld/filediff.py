@@ -1629,7 +1629,7 @@ class FileDiff(Gtk.Box, MeldDoc):
             return
 
         self.pre_comparison_init()
-        self.undosequence.clear()
+        self._clear_undo()
 
         encodings = encodings or ((None,) * len(gfiles))
 
@@ -1646,13 +1646,20 @@ class FileDiff(Gtk.Box, MeldDoc):
         for pane, gfile, encoding in files:
             self.load_file_in_pane(pane, gfile, encoding)
 
+    def _clear_undo(self) -> None:
+        """Start over with undo, but don't forget about unsaved changes"""
+        self.undosequence.clear()
+        for buf in self.textbuffer:
+            if buf.get_modified():
+                self.undosequence.forget_checkpoint(buf)
+
     def set_file(
             self,
             pane: int,
             gfile: Gio.File,
             encoding: GtkSource.Encoding = None):
         self.pre_comparison_init()
-        self.undosequence.clear()
+        self._clear_undo()
         self.load_file_in_pane(pane, gfile, encoding)
 
     def load_file_in_pane(
@@ -1850,6 +1857,7 @@ class FileDiff(Gtk.Box, MeldDoc):
         # which does label calculation.
         self.undosequence.checkpoint(buf)
         if buf.data.savefile:
+            self.undosequence.forget_checkpoint(buf)
             buf.set_modified(True)
         self.update_buffer_writable(buf)
 

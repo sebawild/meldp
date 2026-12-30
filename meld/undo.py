@@ -210,6 +210,10 @@ class UndoSequence(GObject.GObject):
         self.checkpoints[buf] = [start, end]
         self.emit('checkpointed', buf, True)
 
+    def forget_checkpoint(self, buf):
+        """Take note that no state of a buffer is saved anywhere"""
+        self.checkpoints[buf] = [None, None]
+
     def checkpointed(self, buf):
         # While the main undo sequence should always have checkpoints
         # recorded, grouped subsequences won't.

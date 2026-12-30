@@ -1,0 +1,62 @@
+
+from unittest import mock
+
+import pytest
+
+from meld.meldbuffer import (
+    BufferDeletionAction,
+    BufferInsertionAction,
+    MeldBuffer,
+)
+from meld.undo import UndoSequence
+
+TEXT = "0\n1\n2\n3\n4\n"
+
+
+@pytest.fixture
+def buf():
+    with mock.patch("meld.meldbuffer.bind_settings", mock.DEFAULT):
+        buf = MeldBuffer()
+    buf.set_text(TEXT)
+    buf.undo_sequence = UndoSequence([buf])
+    buf.connect("insert-text", lambda buf, it, text, _length: (
+        buf.undo_sequence.add_action(
+            BufferInsertionAction(buf, it.get_offset(), text))))
+    buf.connect("delete-range", lambda buf, start, end: (
+        buf.undo_sequence.add_action(BufferDeletionAction(
+            buf, start.get_offset(), buf.get_text(start, end, False)))))
+    return buf
+
+
+def get_text(buf):
+    return buf.get_text(*buf.get_bounds(), False)
+
+
+def edit(buf, start, end, text):
+    buf.begin_user_action()
+    position = buf.get_iter_at_offset(start)
+    buf.delete(position, buf.get_iter_at_offset(end))
+    buf.insert(position, text)
+    buf.end_user_action()
+
+
+def test_unsaved_buffer(buf):
+    states = []
+    buf.undo_sequence.connect(
+        "checkpointed", lambda sequence, buf, saved: states.append(saved))
+    edit(buf, 0, 2, "a\n")
+    buf.undo_sequence.undo()
+    assert states == [False, True]
+
+    # Now there's no version on the disk that this could be the same as
+    buf.undo_sequence.clear()
+    buf.undo_sequence.forget_checkpoint(buf)
+    states.clear()
+    edit(buf, 0, 2, "a\n")
+    buf.undo_sequence.undo()
+    assert states == []
+
+    buf.undo_sequence.checkpoint(buf)
+    edit(buf, 0, 2, "a\n")
+    buf.undo_sequence.undo()
+    assert states == [True, False, True]
