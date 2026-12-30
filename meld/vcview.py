@@ -35,6 +35,7 @@ from meld.melddoc import MeldDoc
 from meld.misc import error_dialog, modal_dialog, read_pipe_iter
 from meld.recent import RecentType
 from meld.settings import bind_settings, settings
+from meld.style import colour_lookup_with_fallback
 from meld.ui.vcdialogs import CommitDialog, PushDialog
 from meld.vc import _null, get_vcs
 from meld.vc._vc import Entry
@@ -82,8 +83,8 @@ class ConsoleStream:
         self.command_tag.props.weight = Pango.Weight.BOLD
         self.output_tag = buf.create_tag("output")
         self.error_tag = buf.create_tag("error")
-        # FIXME: Need to add this to the gtkrc?
-        self.error_tag.props.foreground = "#cc0000"
+        self.error_tag.props.foreground_rgba = colour_lookup_with_fallback(
+            "meld:conflict", "foreground")
         self.end_mark = buf.create_mark(None, buf.get_end_iter(),
                                         left_gravity=False)
 

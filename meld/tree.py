@@ -122,6 +122,25 @@ class DiffTreeStore(SearchableTreeStore):
 
         assert len(self.icon_details) == len(self.text_attributes) == STATE_MAX
 
+    def update_colours(self):
+        """Show all rows in the colours of the current style scheme"""
+        self._setup_default_styles()
+
+        def update_row(model, path, it):
+            for pane in range(self.ntree):
+                state = self.get_state(it, pane)
+                if state is None:
+                    continue
+                icon = self.get_value(it, self.column_index(COL_ICON, pane))
+                self.unsafe_set(it, pane, {
+                    COL_FG: self.text_attributes[state][0],
+                    COL_TINT: (
+                        None if icon == "folder"
+                        else self.icon_details[state][2]),
+                })
+
+        self.foreach(update_row)
+
     def value_paths(self, it):
         return [self.value_path(it, i) for i in range(self.ntree)]
 

@@ -300,6 +300,9 @@ class ActionGutter(Gtk.DrawingArea):
 
         style_context = self.get_style_context()
         Gtk.render_background(style_context, context, 0, 0, width, height)
+        found, icon_colour = style_context.lookup_color('theme_text_color')
+        if not found:
+            icon_colour = make_gdk_rgba(0.0, 0.0, 0.0, 1.0)
 
         buf = view.get_buffer()
 
@@ -376,8 +379,12 @@ class ActionGutter(Gtk.DrawingArea):
             pixbuf = self.action_map.get(action)
             icon_x = button_x + (button_width - pixbuf.props.width) // 2
             icon_y = button_y + (button_height - pixbuf.props.height) // 2
-            Gtk.render_icon(
-                button_style_context, context, pixbuf, icon_x, icon_y)
+            # Our icons are plain black shapes. Fill them with the text
+            # colour instead, so that they can be seen in dark themes.
+            context.set_source_rgba(*icon_colour)
+            context.mask_surface(
+                Gdk.cairo_surface_create_from_pixbuf(pixbuf, 1, None),
+                icon_x, icon_y)
 
         context.restore()
 

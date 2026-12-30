@@ -39,6 +39,7 @@ from meld.newdifftab import NewDiffTab
 from meld.recent import RecentType, recent_comparisons
 from meld.settings import get_meld_settings
 from meld.task import LifoScheduler
+from meld.tree import DiffTreeStore
 from meld.ui.notebooklabel import NotebookLabel
 from meld.vcview import VcView
 from meld.windowstate import SavedWindowState
@@ -149,9 +150,17 @@ class MeldWindow(Gtk.ApplicationWindow):
                 "text-filters-changed", self.update_text_filters),
             meld_settings.connect(
                 "file-filters-changed", self.update_filename_filters),
+            meld_settings.connect("changed", self.on_setting_changed),
         ]
 
         meld.ui.util.extract_accels_from_menu(menu, self.get_application())
+
+    def on_setting_changed(self, settings, key):
+        if key == 'style-scheme':
+            for page in self.notebook.get_children():
+                model = getattr(page, 'model', None)
+                if isinstance(model, DiffTreeStore):
+                    model.update_colours()
 
     def update_filename_filters(self, settings):
         filter_items_model = Gio.Menu()

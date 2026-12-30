@@ -16,7 +16,7 @@
 import sys
 from typing import Optional
 
-from gi.repository import Gio, GObject, GtkSource, Pango
+from gi.repository import Gio, GObject, Gtk, GtkSource, Pango
 
 import meld.conf
 import meld.filters
@@ -39,6 +39,13 @@ class MeldSettings(GObject.GObject):
         self.on_setting_changed(settings, 'prefer-dark-theme')
         self.style_scheme = self._style_scheme_from_gsettings()
         settings.connect('changed', self.on_setting_changed)
+
+        gtk_settings = Gtk.Settings.get_default()
+        if gtk_settings:
+            # The desktop can switch between light and dark at any time
+            gtk_settings.connect(
+                'notify::gtk-theme-name',
+                lambda *args: self.on_setting_changed(settings, 'style-scheme'))
 
     def on_setting_changed(self, settings, key):
         if key == 'filename-filters':
