@@ -18,13 +18,14 @@ import copy
 import functools
 import logging
 import math
+import os
 from enum import Enum
 from typing import Optional, Tuple, Type
 
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, GtkSource
 
 # TODO: Don't from-import whole modules
-from meld import misc
+from meld import misc, safewrite
 from meld.conf import _
 from meld.const import (
     NEWLINES,
@@ -45,6 +46,7 @@ from meld.meldbuffer import (
     BufferInsertionAction,
     BufferLines,
     MeldBufferState,
+    get_local_path,
 )
 from meld.melddoc import ComparisonState, MeldDoc
 from meld.menuhelpers import replace_menu_section
@@ -57,6 +59,7 @@ from meld.sourceview import (
     TextviewLineAnimationType,
     get_custom_encoding_candidates,
 )
+from meld.textformat import TextFormat
 from meld.ui.findbar import FindBar
 from meld.ui.util import (
     make_multiobject_property_action,
@@ -1795,6 +1798,8 @@ class FileDiff(Gtk.Box, MeldDoc):
 
         start, end = buf.get_bounds()
         buffer_text = buf.get_text(start, end, False)
+        if buf.data.state == MeldBufferState.LOAD_FINISHED:
+            buf.data.set_loaded(buffer_text)
 
         # Don't risk overwriting a more-important "we didn't load the file
         # correctly" message with this semi-helpful "is it binary?" prompt
@@ -2236,12 +2241,24 @@ class FileDiff(Gtk.Box, MeldDoc):
             bufdata.gfile = gfile
             bufdata.savefile = None
             self.filelabel[pane].props.gfile = gfile
+            # If there is such a file, then it's not what the user is seeing
+            force_overwrite = True
 
         if not force_overwrite and not bufdata.current_on_disk():
             primary = (
                 _("File %s has changed on disk since it was opened") %
-                bufdata.gfile.get_parse_name())
+                bufdata.gfiletarget.get_parse_name())
             secondary = _("If you save it, any external changes will be lost.")
+            if bufdata.is_gone():
+                primary = (
+                    _("File %s doesn’t exist any more") %
+                    bufdata.gfiletarget.get_parse_name())
+                secondary = _("Either someone has deleted it, or its drive "
+                              "isn’t connected. If you save it, there will be "
+                              "a new file in this place.")
+            elif get_local_path(bufdata.gfiletarget):
+                secondary = _("If you save it, the other version will be in "
+                              "the trash.")
             msgarea = self.msgarea_mgr[pane].new_from_text_and_icon(
                 primary, secondary, "dialog-warning-symbolic"
             )
@@ -2257,6 +2274,13 @@ class FileDiff(Gtk.Box, MeldDoc):
             msgarea.show_all()
             return False
 
+        if get_local_path(bufdata.gfiletarget):
+            # Whoever wants to close this tab has to be done before we are
+            GLib.idle_add(
+                self._save_local_file, pane, force_overwrite,
+                priority=GLib.PRIORITY_HIGH)
+            return True
+
         saver = GtkSource.FileSaver.new_with_target(
             self.textbuffer[pane], bufdata.sourcefile, bufdata.gfiletarget)
         # TODO: Think about removing this flag and above handling, and instead
@@ -2270,6 +2294,70 @@ class FileDiff(Gtk.Box, MeldDoc):
             user_data=(pane,)
         )
         return True
+
+    @user_critical(
+        _("Saving failed"),
+        _("Please consider copying any critical changes to "
+          "another program or file to avoid data loss."),
+    )
+    def _save_local_file(self, pane: int, keep_other_version: bool) -> None:
+        """Save a file without taking any risk
+
+        In contrast to GtkSourceView's way of doing it, only those lines
+        change that have been edited, and the previous version stays intact
+        until the new one has reached the disk.
+        """
+        buf = self.textbuffer[pane]
+        gfile = buf.data.gfiletarget
+        filename = GLib.markup_escape_text(gfile.get_parse_name())
+        try:
+            format = self._get_new_format(pane)
+        except GLib.Error:
+            self._show_save_error(gfile, _(
+                "File “{}” contains characters that can’t be encoded "
+                "using its current encoding “{}”."
+            ).format(filename, self._get_format(pane).charset))
+            return
+
+        path = gfile.get_path()
+        buf.data.disconnect_monitor()
+        try:
+            if keep_other_version and os.path.exists(path):
+                safewrite.copy_to_trash(path)
+            safewrite.save(path, format.content)
+        except (OSError, safewrite.WriteError) as err:
+            reason = getattr(err, "strerror", None) or str(err)
+            secondary = _("Couldn’t save file due to:\n%s") % (
+                GLib.markup_escape_text(reason))
+            if getattr(err, "not_restored", None):
+                secondary += "\n\n" + _(
+                    "The file may be damaged. Its previous version is in the "
+                    "trash.")
+            self._show_save_error(gfile, secondary)
+            return
+        finally:
+            buf.data.connect_monitor()
+        buf.data.set_saved(format)
+        self._finish_saving(pane)
+
+    def _get_format(self, pane: int) -> TextFormat:
+        """Find out how to turn the text of a pane into a file"""
+        data = self.textbuffer[pane].data
+        if data.format:
+            return data.format
+        if data.sourcefile.get_encoding():
+            newline, _name = NEWLINES[data.sourcefile.get_newline_type()]
+            return TextFormat(
+                charset=data.encoding.get_charset(), newline=newline)
+        # This is a new file, so its text most likely comes from another pane
+        others = [buf.data.format for buf in self.textbuffer[:self.num_panes]]
+        return next((other for other in others if other), TextFormat())
+
+    def _get_new_format(self, pane: int) -> TextFormat:
+        """Get what a file contains if we save it now"""
+        buf = self.textbuffer[pane]
+        text = buf.get_text(*buf.get_bounds(), False)
+        return self._get_format(pane).with_text(text)
 
     def file_saved_cb(self, saver, result, user_data):
         gfile = saver.get_location()
@@ -2295,16 +2383,24 @@ class FileDiff(Gtk.Box, MeldDoc):
                 secondary = _("Couldn’t save file due to:\n%s") % (
                     GLib.markup_escape_text(str(err)))
 
-            misc.error_dialog(
-                primary=_("Could not save file %s.") % filename,
-                secondary=secondary,
-            )
-            self.state = ComparisonState.SavingError
+            self._show_save_error(gfile, secondary)
             return
 
-        self.file_changed_signal.emit(gfile.get_path())
-        self.undosequence.checkpoint(buf)
         buf.data.update_mtime()
+        self._finish_saving(pane)
+
+    def _show_save_error(self, gfile: Gio.File, secondary: str) -> None:
+        filename = GLib.markup_escape_text(gfile.get_parse_name())
+        misc.error_dialog(
+            primary=_("Could not save file %s.") % filename,
+            secondary=secondary,
+        )
+        self.state = ComparisonState.SavingError
+
+    def _finish_saving(self, pane: int) -> None:
+        buf = self.textbuffer[pane]
+        self.undosequence.checkpoint(buf)
+        self.file_changed_signal.emit(buf.data.gfiletarget.get_path())
         if pane == 1 and self.num_panes == 3:
             self.meta['middle_saved'] = True
 

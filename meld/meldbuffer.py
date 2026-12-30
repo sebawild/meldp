@@ -16,12 +16,14 @@
 
 import enum
 import logging
+import os
 from typing import Any, List, Optional
 
 from gi.repository import Gio, GLib, GObject, GtkSource
 
 from meld.conf import _
 from meld.settings import bind_settings
+from meld.textformat import TextFormat
 
 log = logging.getLogger(__name__)
 
@@ -84,9 +86,32 @@ class MeldBufferState(enum.Enum):
     LOAD_ERROR = "LOAD_ERROR"
 
 
+def get_local_path(gfile: Optional[Gio.File]) -> Optional[str]:
+    """Get the path if this is a file that we can read and write ourselves
+
+    That's any regular file in some mounted folder, whether it exists yet or
+    not, but no pipe or device, and nothing that only Gio has access to.
+    """
+    path = gfile.get_path() if gfile and gfile.is_native() else None
+    if path and (os.path.isfile(path) or not os.path.exists(path)):
+        return path
+    return None
+
+
+def read_if_exists(path: str) -> Optional[bytes]:
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
 class MeldBufferData(GObject.GObject):
 
     state: MeldBufferState
+    #: How to turn the text back into a file. None if there's no local file,
+    #: or if it can't be read; that's when we rely on GtkSourceView.
+    format: Optional[TextFormat]
 
     @GObject.Signal('file-changed')
     def file_changed_signal(self) -> None:
@@ -101,20 +126,26 @@ class MeldBufferData(GObject.GObject):
     def __init__(self):
         super().__init__()
         self._gfile = None
+        self._savefile = None
         self._label = None
         self._monitor = None
         self._sourcefile = None
+        self._mtime = self._disk_mtime = None
+        self._known_content = None
         self.reset(gfile=None, state=MeldBufferState.EMPTY)
 
     def reset(self, gfile: Optional[Gio.File], state: MeldBufferState):
         same_file = gfile and self._gfile and gfile.equal(self._gfile)
+        if not same_file:
+            # Reloading a file doesn't change where the result has to go
+            self._savefile = None
         self.gfile = gfile
         if same_file:
             self.label = self._label
         else:
             self.label = gfile.get_parse_name() if gfile else None
         self.state = state
-        self.savefile = None
+        self.format = None
 
     def __del__(self):
         self.disconnect_monitor()
@@ -179,6 +210,18 @@ class MeldBufferData(GObject.GObject):
 
         self.update_mtime()
         self.connect_monitor()
+        if not self._savefile:
+            self._remember_target()
+
+    @property
+    def savefile(self) -> Optional[Gio.File]:
+        """Where to save the text, if that's not where it comes from"""
+        return self._savefile
+
+    @savefile.setter
+    def savefile(self, value: Optional[Gio.File]) -> None:
+        self._savefile = value
+        self._remember_target()
 
     @property
     def sourcefile(self):
@@ -207,6 +250,10 @@ class MeldBufferData(GObject.GObject):
 
     @property
     def writable(self):
+        if self.state in (MeldBufferState.LOADING, MeldBufferState.LOAD_ERROR):
+            # We may only have the first half of the file, and saving that
+            # would destroy the other half
+            return False
         try:
             info = self.gfiletarget.query_info(
                 Gio.FILE_ATTRIBUTE_ACCESS_CAN_WRITE, 0, None)
@@ -223,8 +270,54 @@ class MeldBufferData(GObject.GObject):
             self._disk_mtime = self._query_mtime(self._gfile)
             self._mtime = self._disk_mtime
 
-    def current_on_disk(self):
-        return self._mtime == self._disk_mtime
+    def _remember_target(self) -> None:
+        """Take note of the contents of the file that we save to"""
+        path = get_local_path(self.gfiletarget)
+        try:
+            self._known_content = read_if_exists(path) if path else None
+        except OSError:
+            self._known_content = None
+
+    def current_on_disk(self) -> bool:
+        """Whether the file that we save to is still as we know it"""
+        path = get_local_path(self.gfiletarget)
+        if not path:
+            return self._mtime == self._disk_mtime
+        try:
+            return read_if_exists(path) == self._known_content
+        except OSError:
+            # Then saving fails, and that's a problem with its own message
+            return True
+
+    def is_gone(self) -> bool:
+        """Whether the file that we save to doesn't exist any more"""
+        path = get_local_path(self.gfiletarget)
+        return bool(path) and self._known_content is not None and (
+            not os.path.exists(path))
+
+    def set_loaded(self, text: str) -> None:
+        """Find out how the text that was loaded corresponds to the file"""
+        self.format = None
+        path = get_local_path(self.gfile)
+        if not path:
+            return
+        try:
+            content = (
+                read_if_exists(path) if self._savefile
+                else self._known_content)
+            format = TextFormat(content or b"", self.encoding.get_charset())
+        except (OSError, GLib.Error):
+            return
+        # Otherwise, the file was changed while we were loading it
+        if format.with_text(text) is format:
+            self.format = format
+
+    def set_saved(self, format: TextFormat) -> None:
+        """Take note of what the file contains now"""
+        self.format = format
+        self._known_content = format.content
+        self.encoding = GtkSource.Encoding.get_from_charset(format.charset)
+        self.update_mtime()
 
 
 class BufferLines:
