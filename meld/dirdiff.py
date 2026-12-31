@@ -28,7 +28,7 @@ import unicodedata
 from collections import namedtuple
 from decimal import Decimal
 from mmap import ACCESS_COPY, mmap
-from typing import DefaultDict, Dict, List, NamedTuple, Optional, Tuple
+from typing import DefaultDict, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk
 
@@ -38,8 +38,10 @@ from meld.conf import _
 from meld.const import FILE_FILTER_ACTION_FORMAT, MISSING_TIMESTAMP
 from meld.externalhelpers import open_files_external
 from meld.iohelpers import find_shared_parent_path, trash_or_confirm
-from meld.melddoc import MeldDoc
+from meld.melddoc import MeldDoc, find_unsaved_files
 from meld.misc import all_same, apply_text_filters, with_focused_pane
+from meld.patch.creator import create_folder_patch
+from meld.patchdialog import PatchDialog, PatchInfo, Scope
 from meld.recent import RecentType
 from meld.settings import bind_settings, get_meld_settings, settings
 from meld.treehelpers import refocus_deleted_path, tree_path_as_tuple
@@ -538,6 +540,8 @@ class DirDiff(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             ('previous-change', self.action_previous_change),
             ('previous-pane', self.action_prev_pane),
             ('refresh', self.action_refresh),
+            ('format-as-patch', self.action_format_as_patch),
+            ('format-selected-as-patch', self.action_format_selected_as_patch),
             ('copy-file-paths', self.action_copy_file_paths),
         )
         for name, callback in actions:
@@ -1592,7 +1596,107 @@ class DirDiff(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             ]
         else:
             return
-        self.create_diff_signal.emit(gfiles, {})
+        options = {}
+        name = next(filter(None, self._get_relative_paths(it)), "")
+        if is_file and name:
+            options['meta'] = {'patch': PatchInfo(name=name)}
+        self.create_diff_signal.emit(gfiles, options)
+
+    def _get_relative_paths(self, it: Gtk.TreeIter) -> List[Optional[str]]:
+        """Get the paths of a row in each of the folders that are compared"""
+        roots = self.model.value_paths(self.model.get_iter_first())
+        return [
+            os.path.relpath(path, root) if path and root else None
+            for path, root in zip(self.model.value_paths(it), roots)]
+
+    def action_format_as_patch(self, *args) -> None:
+        # Looking at a file also selects it. That doesn't mean yet that the
+        # patch should be about nothing else.
+        self._format_as_patch(min_selected=2)
+
+    def action_format_selected_as_patch(self, *args) -> None:
+        self._format_as_patch(min_selected=1)
+
+    def _format_as_patch(self, min_selected: int) -> None:
+        """Offer a patch with the differences that the list shows
+
+        :param min_selected: How many rows have to be selected to start with
+            these, rather than with everything
+        """
+        if self._scan_in_progress or self.scheduler.tasks_pending():
+            misc.error_dialog(
+                primary=_("Still comparing the folders"),
+                secondary=_(
+                    "The patch would be incomplete. Please try again when "
+                    "that’s finished."))
+            return
+        root = self.model.get_iter_first()
+        roots = self.model.value_paths(root)
+        selected = {
+            tuple(path) for view in self.treeview[:self.num_panes]
+            for path in view.get_selection().get_selected_rows()[1]}
+        rows: Dict[Tuple[int, ...], List[Optional[str]]] = {}
+        num_errors = 0
+
+        def add_row(model, path, it) -> None:
+            nonlocal num_errors
+            if model.get_state(it, 0) == tree.STATE_ERROR:
+                num_errors += 1
+                return
+            paths = model.value_paths(it)
+            if any(p and os.path.isfile(p) for p in paths):
+                rows[tuple(path)] = [
+                    name if file and os.path.isfile(file) else None
+                    for name, file in zip(self._get_relative_paths(it), paths)]
+        self.model.foreach(add_row)
+
+        def make_scope(label: str, names: List[List[Optional[str]]]) -> Scope:
+            def create(old: int, new: int):
+                return create_folder_patch(
+                    roots[old], roots[new],
+                    [(row[old], row[new]) for row in names])
+            unsaved = find_unsaved_files()
+            in_other_tabs = [
+                name for row in names for name, folder in zip(row, roots)
+                if name and unsaved and os.path.realpath(
+                    os.path.join(folder, name)) in unsaved]
+            return Scope(label, create, [_(
+                "There are unsaved changes in another tab, which aren’t in "
+                "the patch: {}").format(", ".join(in_other_tabs[:4]))
+            ] if in_other_tabs else [])
+
+        scopes = [
+            make_scope(_("Everything that the list shows"), list(rows.values()))]
+        if self._num_hidden:
+            scopes[0].notes.append(_(
+                "Files that are only on one side are hidden, and not in the "
+                "patch: {}").format(sum(self._num_hidden.values())))
+        if num_errors:
+            scopes[0].notes.append(_(
+                "Some entries in the list have errors, and aren’t in the "
+                "patch: {}").format(num_errors))
+        if selected and (0,) not in selected:
+            scopes.append(make_scope(
+                self._describe_selection(selected), [
+                    row for path, row in rows.items()
+                    if any(path[:len(top)] == top for top in selected)]))
+        folder_names = [os.path.basename(r) for r in roots]
+        PatchDialog(
+            self, [
+                name if name and folder_names.count(name) == 1
+                else self.folder_label[pane].props.label
+                for pane, name in enumerate(folder_names)],
+            scopes, are_folders=True,
+            scope=int(len(scopes) > 1 and len(selected) >= min_selected),
+            filename=(folder_names[-1] or "folder") + ".patch",
+        ).run()
+
+    def _describe_selection(self, selected: Set[Tuple[int, ...]]) -> str:
+        if len(selected) > 1:
+            return _("Only the {} selected entries").format(len(selected))
+        it = self.model.get_iter(Gtk.TreePath(next(iter(selected))))
+        return _("Only “{}”").format(
+            next(filter(None, self._get_relative_paths(it)), "…"))
 
     def action_diff(self, *args):
         pane = self._get_focused_pane()

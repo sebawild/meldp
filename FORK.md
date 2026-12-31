@@ -1,10 +1,10 @@
 # meldp
 
-This is [Meld](https://meld.app) 3.24.1 with a view for patches, merges that
-start with everything in place that isn't a conflict, a filter for files that
-exist on one side only, quicker blank comparisons, and safer ways to write
-files. The command is `meldp`. It lives next to a regular Meld, which it
-doesn't touch.
+This is [Meld](https://meld.app) 3.24.1 with a view for patches, patches from
+folders and from changes in Git, merges that start with everything in place
+that isn't a conflict, a filter for files that exist on one side only, quicker
+blank comparisons, and safer ways to write files. The command is `meldp`. It
+lives next to a regular Meld, which it doesn't touch.
 
 ## Setup
 
@@ -49,6 +49,30 @@ Applying the patch leaves such files alone.
 Only unified diffs work, which is what Git and `diff -u` write. Changes to
 symbolic links and submodules and the combined diffs of merge commits are
 listed, but you have to apply them yourself.
+
+## Making patches
+
+*Save as Patch…* is a button in file comparisons, folder comparisons and the
+view for changes in Git. A patch works in one direction, and an equation shows
+which one it is. Click on the one that you need:
+
+    repository + patch = working copy       (makes your changes)
+    repository = working copy + patch       (undoes your changes)
+
+In Git, it starts with the patch that makes your changes, no matter which
+version is on the left. Otherwise, it starts with left + patch = right.
+
+* A patch for folders has everything that the list shows. If you've selected
+  several files, or use the context menu, it starts with just those.
+* New files, deleted files and binary files are included. In the Git view, that
+  goes for files that Git doesn't know yet as well, if the list shows them
+  (*Version Filters*, *Unversioned*). If something with changes is left out,
+  there's a note.
+* A patch for a file has the text on the screen, saved or not. For folders, it's
+  what is saved.
+* Before you get to see a patch, Meld applies it to a copy and compares the
+  result. Both `git apply` and `patch -p1` can use it, but only the former for
+  binary files.
 
 ## Merging
 

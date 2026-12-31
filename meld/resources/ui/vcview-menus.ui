@@ -11,6 +11,10 @@
         <attribute name="label" translatable="yes">Co_mmit…</attribute>
         <attribute name="action">view.vc-commit</attribute>
       </item>
+      <item>
+        <attribute name="label" translatable="yes">Save as _Patch…</attribute>
+        <attribute name="action">view.format-selected-as-patch</attribute>
+      </item>
     </section>
     <section>
       <attribute name="id">local-changes-section</attribute>

@@ -51,7 +51,8 @@ from meld.meldbuffer import (
 from meld.melddoc import ComparisonState, MeldDoc
 from meld.menuhelpers import replace_menu_section
 from meld.misc import user_critical, with_focused_pane
-from meld.patchdialog import PatchDialog
+from meld.patch.creator import Creation, create_file_patch
+from meld.patchdialog import PatchDialog, PatchInfo, Scope
 from meld.recent import RecentType
 from meld.settings import bind_settings, get_meld_settings
 from meld.sourceview import (
@@ -2713,8 +2714,84 @@ class FileDiff(Gtk.Box, MeldDoc):
             self.state = ComparisonState.Normal
 
     def action_format_as_patch(self, *extra):
-        dialog = PatchDialog(self)
+        buffers = self.textbuffer[:self.num_panes]
+        missing = [
+            pane for pane, buf in enumerate(buffers)
+            if buf.data.gfile and not buf.data.gfile.query_exists()]
+        if any(buf.data.state == MeldBufferState.LOADING or (
+                buf.data.state == MeldBufferState.LOAD_ERROR
+                and pane not in missing)
+                for pane, buf in enumerate(buffers)):
+            misc.error_dialog(
+                primary=_("There’s no patch without the files"),
+                secondary=_("One of the files couldn’t be loaded completely."))
+            return
+
+        info = self.meta.get('patch') or PatchInfo()
+        contents: List[Optional[bytes]] = []
+        for pane, buf in enumerate(buffers):
+            try:
+                content = self._get_new_format(pane).content
+            except GLib.Error:
+                misc.error_dialog(
+                    primary=_("There’s no patch for this text"),
+                    secondary=_(
+                        "“{}” contains characters that can’t be encoded "
+                        "using its current encoding “{}”.").format(
+                            GLib.markup_escape_text(buf.data.label),
+                            self._get_format(pane).charset))
+                return
+            is_absent = pane in info.absent or pane in missing
+            contents.append(None if is_absent and not content else content)
+
+        def create(old: int, new: int) -> Creation:
+            name = info.name or self._get_patch_name(old, new)
+            yield name
+            return create_file_patch(name, contents[old], contents[new])
+
+        name = info.name or self._get_patch_name(info.old, 1 - info.old)
+        dialog = PatchDialog(
+            self, self._get_version_titles(info), [Scope("", create)],
+            info=info,
+            filename=os.path.splitext(os.path.basename(name))[0] + ".patch")
         dialog.run()
+
+    def _get_patch_name(self, old: int, new: int) -> str:
+        """Find out which name a patch should have for a file
+
+        That's the end that the paths of both versions have in common. If their
+        names are different, then it's the name of the file that the patch is
+        for.
+        """
+        parts = []
+        for pane in (old, new):
+            gfile = self.textbuffer[pane].data.gfiletarget
+            path = gfile and (gfile.get_path() or gfile.get_basename())
+            parts.append([part for part in (path or "").split(os.sep) if part])
+        common = []
+        for part, other in zip(*map(reversed, parts)):
+            if part != other:
+                break
+            common.insert(0, part)
+        if common:
+            return os.sep.join(common)
+        return (parts[0] or parts[1] or ["untitled.txt"])[-1]
+
+    def _get_version_titles(self, info: PatchInfo) -> List[str]:
+        if info.titles:
+            return list(info.titles)
+        labels = [*self.meta.get('labels', ()), None, None, None]
+        gfiles = [b.data.gfiletarget for b in self.textbuffer[:self.num_panes]]
+        if not any(gfiles):
+            sides = [_("left text"), _("middle text"), _("right text")]
+            return [sides[0], *sides[4 - self.num_panes:]]
+        titles = [
+            label or (gfile.get_basename() if gfile else _("<unnamed>"))
+            for label, gfile in zip(labels, gfiles)]
+        return [
+            title if titles.count(title) == 1
+            else self.filelabel[pane].props.label
+            for pane, title in enumerate(titles)]
 
     def update_buffer_writable(self, buf):
         writable = buf.data.writable

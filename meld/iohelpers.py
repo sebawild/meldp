@@ -76,13 +76,17 @@ def trash_or_confirm(gfile: Gio.File) -> bool:
 
 
 def prompt_save_filename(
-        title: str, parent: Optional[Gtk.Widget] = None) -> Optional[Gio.File]:
+        title: str, parent: Optional[Gtk.Widget] = None,
+        name: str = "") -> Optional[Gio.File]:
+    """Ask where to save a file, with an optional suggestion for its name"""
 
     dialog = Gtk.FileChooserNative(
         title=title,
         transient_for=get_modal_parent(parent),
         action=Gtk.FileChooserAction.SAVE,
     )
+    if name:
+        dialog.set_current_name(name)
     response = dialog.run()
     gfile = dialog.get_file()
     dialog.destroy()

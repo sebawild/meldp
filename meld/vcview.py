@@ -22,7 +22,7 @@ import shutil
 import stat
 import sys
 import tempfile
-from typing import List, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
 
@@ -31,8 +31,10 @@ from meld.conf import _, ngettext
 from meld.const import MAX_LISTED_FILES
 from meld.externalhelpers import open_files_external
 from meld.iohelpers import trash_or_confirm
-from meld.melddoc import MeldDoc
+from meld.melddoc import MeldDoc, find_unsaved_files
 from meld.misc import error_dialog, modal_dialog, read_pipe_iter
+from meld.patch.creator import create_git_patch
+from meld.patchdialog import PatchDialog, PatchInfo, Scope
 from meld.recent import RecentType
 from meld.settings import bind_settings, settings
 from meld.style import colour_lookup_with_fallback
@@ -215,6 +217,8 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
         actions = (
             ('compare', self.action_diff),
             ('find', self.action_find),
+            ('format-as-patch', self.action_format_as_patch),
+            ('format-selected-as-patch', self.action_format_selected_as_patch),
             ('next-change', self.action_next_change),
             ('open-external', self.action_open_external),
             ('previous-change', self.action_previous_change),
@@ -259,6 +263,10 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
         context_menu = builder.get_object('vcview-context-menu')
         self.popup_menu = Gtk.Menu.new_from_model(context_menu)
         self.popup_menu.attach_to_widget(self)
+
+        builder = Gtk.Builder.new_from_resource(
+            '/org/gnome/meld/ui/vcview-actions.ui')
+        self.toolbar_actions = builder.get_object('view-toolbar')
 
         self.model = VcTreeStore()
         self.treeview.set_model(self.model)
@@ -385,6 +393,8 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
         if active_iter is None:
             return
         self.vc = combobox_vcs.get_model()[active_iter][1]
+        for action in ('format-as-patch', 'format-selected-as-patch'):
+            self.set_action_enabled(action, self.vc.NAME == "Git")
         self._set_location(self.vc.location)
 
     def set_location(self, location):
@@ -559,6 +569,9 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             'prompt_resolve': False,
         }
 
+        patch = PatchInfo(name=os.path.relpath(path, self.vc.root))
+        meta['patch'] = patch
+
         # May have removed directories in list.
         vc_entry = self.vc.get_entry(path)
         if vc_entry and vc_entry.state == tree.STATE_CONFLICT and \
@@ -607,6 +620,11 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
                 meta['labels'] = (remote_label, None)
                 meta['tablabel'] = _("%s (repository, working)") % basename
             kwargs = {}
+            patch.titles, patch.captions = self._describe_versions()
+            patch.old = diffs.index(comp_path)
+            if vc_entry is None or vc_entry.state in (
+                    tree.STATE_NEW, tree.STATE_NONE, tree.STATE_IGNORED):
+                patch.absent = [patch.old]
         kwargs['meta'] = meta
 
         for temp_file in temps:
@@ -617,6 +635,97 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             [Gio.File.new_for_path(d) for d in diffs],
             kwargs,
         )
+
+    def _describe_versions(self) -> Tuple[List[str], List[str]]:
+        """What to call the versions, and the directions of a patch"""
+        titles = [_("repository"), _("working copy")]
+        if self.props.left_is_local:
+            titles.reverse()
+        return titles, [_("Makes your changes"), _("Undoes your changes")]
+
+    def action_format_as_patch(self, *args) -> None:
+        # Looking at a file also selects it. That doesn't mean yet that the
+        # patch should be about nothing else.
+        self._format_as_patch(min_selected=2)
+
+    def action_format_selected_as_patch(self, *args) -> None:
+        self._format_as_patch(min_selected=1)
+
+    def _format_as_patch(self, min_selected: int) -> None:
+        """Offer a patch with the uncommitted changes that the list shows
+
+        :param min_selected: How many rows have to be selected to start with
+            these, rather than with everything
+        """
+        if self.scheduler.tasks_pending():
+            error_dialog(
+                _("Still looking for changes"), _(
+                    "The patch would be incomplete. Please try again when "
+                    "that’s finished."))
+            return
+        root = self.vc.root
+        titles, captions = self._describe_versions()
+        old = titles.index(_("repository"))
+        selected = set(self._get_selected_files())
+        files: List[str] = []
+        ignored: List[str] = []
+
+        def add_row(model, path, it) -> None:
+            file = model.get_file_path(it)
+            state = model.get_state(it, 0)
+            if not file or state == tree.STATE_NORMAL:
+                return
+            is_folder = model.is_folder(it, 0, file) and (
+                not os.path.islink(file))
+            if state == tree.STATE_IGNORED:
+                ignored.append(file)
+            elif not is_folder or state != tree.STATE_NONE:
+                files.append(file)
+        self.model.foreach(add_row)
+
+        def make_scope(
+            label: str, paths: List[str], location: Optional[str] = None,
+        ) -> Scope:
+            names = [os.path.relpath(path, root) for path in paths]
+
+            def create(before: int, after: int):
+                return create_git_patch(
+                    root, names, reverse=before != old, location=location)
+            unsaved = find_unsaved_files()
+            in_other_tabs = [
+                name for name, path in zip(names, paths)
+                if unsaved and os.path.realpath(path) in unsaved]
+            return Scope(label, create, [_(
+                "There are unsaved changes in another tab, which aren’t in "
+                "the patch: {}").format(", ".join(in_other_tabs[:4]))
+            ] if in_other_tabs else [])
+
+        location = os.path.relpath(self.location, root)
+        top = self.model.get_file_path(self.model.get_iter_first())
+        scopes = [make_scope(
+            _("Everything that the list shows"),
+            files, "" if location == "." else location)]
+        if ignored:
+            scopes[0].notes.append(_(
+                "Files that Git ignores aren’t in the patch, unless you select "
+                "them: {}").format(len(ignored)))
+        if selected and top not in selected:
+            scopes.append(make_scope(
+                _("Only the {} selected entries").format(len(selected))
+                if len(selected) > 1 else _("Only “{}”").format(
+                    os.path.relpath(next(iter(selected)), root)),
+                # Nobody wants all the files that LaTeX creates, so these have
+                # to be selected one by one
+                [f for f in ignored if f in selected and os.path.isfile(f)] + [
+                    f for f in files if any(
+                        f == path or f.startswith(path + os.sep)
+                        for path in selected)]))
+        PatchDialog(
+            self, titles, scopes,
+            info=PatchInfo(old=old, captions=captions),
+            scope=int(len(scopes) > 1 and len(selected) >= min_selected),
+            are_folders=True, filename=os.path.basename(root) + ".patch",
+        ).run()
 
     @staticmethod
     def _is_undecided(path: str, versions: Sequence[str]) -> bool:

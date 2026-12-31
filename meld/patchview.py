@@ -37,12 +37,13 @@ from meld import tree
 from meld.conf import _, ngettext
 from meld.const import MAX_LISTED_FILES
 from meld.externalhelpers import open_files_external
-from meld.melddoc import MeldDoc
+from meld.melddoc import MeldDoc, find_unsaved_files
 from meld.misc import error_dialog, is_within, modal_dialog
 from meld.patch.applier import ToolMissing
 from meld.patch.matcher import Fit
 from meld.patch.parser import PatchError
 from meld.patch.session import FileChange, PatchSession, Status
+from meld.patchdialog import PatchInfo
 from meld.recent import RecentType
 from meld.safewrite import FileEdit, Transaction, WriteError
 from meld.settings import bind_settings
@@ -600,6 +601,14 @@ class PatchView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
         meta['labels'] = labels
         meta['messages'] = messages
         meta['focus_pane'] = files.index(working)
+        if change.status is not Status.REVIEW:
+            meta['patch'] = PatchInfo(
+                name=change.path, titles=[label or name for label in labels],
+                old=files.index(working), absent=[
+                    pane for pane, content in (
+                        (files.index(working), change.before),
+                        (1 - files.index(working), change.patched))
+                    if content is None])
         meta['tablabel'] = meta['tablabel'].format(name=name)
         kwargs['meta'] = meta
         self.create_diff_signal.emit(files, kwargs)
@@ -626,19 +635,6 @@ class PatchView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
         return [expected if change.patched is None else patched, yours]
 
     # Applying
-
-    def _find_unsaved(self) -> Set[str]:
-        """Find files with unsaved changes in any tab of any window"""
-        unsaved = set()
-        app = Gio.Application.get_default()
-        for window in app.get_windows() if app else ():
-            notebook = getattr(window, 'notebook', None)
-            for page in notebook.get_children() if notebook else ():
-                for buf in getattr(page, 'textbuffer', ()):
-                    gfile = buf.data.gfiletarget
-                    if buf.get_modified() and gfile and gfile.get_path():
-                        unsaved.add(os.path.realpath(gfile.get_path()))
-        return unsaved
 
     def _get_edits(self, change: FileChange) -> List[FileEdit]:
         """Translate a change to what has to happen to files"""
@@ -746,7 +742,7 @@ class PatchView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
         self.load()
 
     def action_apply_all(self, *args) -> None:
-        unsaved = self._find_unsaved()
+        unsaved = find_unsaved_files()
         changes, skipped = [], []
         for change in self.changes.values():
             if change.status is Status.APPLIED:
@@ -765,7 +761,7 @@ class PatchView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             self._apply(changes, skipped)
 
     def action_apply_selected(self, *args) -> None:
-        unsaved = self._find_unsaved()
+        unsaved = find_unsaved_files()
         changes, skipped = [], []
         for change in self._get_selected():
             if change.status is Status.APPLIED:

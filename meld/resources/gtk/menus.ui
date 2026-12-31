@@ -92,7 +92,7 @@
         <section>
           <attribute name="id">tool-section</attribute>
           <item>
-            <attribute name="label" translatable="yes">Format as _Patch…</attribute>
+            <attribute name="label" translatable="yes">Save as _Patch…</attribute>
             <attribute name="action">view.format-as-patch</attribute>
           </item>
         </section>

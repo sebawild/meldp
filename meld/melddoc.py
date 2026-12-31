@@ -16,7 +16,8 @@
 
 import enum
 import logging
-from typing import Sequence
+import os
+from typing import Sequence, Set
 
 from gi.repository import Gio, GObject, Gtk
 
@@ -42,6 +43,20 @@ class LabeledObjectMixin(GObject.GObject):
     @GObject.Signal
     def label_changed(self, label_text: str, tooltip_text: str) -> None:
         ...
+
+
+def find_unsaved_files() -> Set[str]:
+    """Find files with unsaved changes in any tab of any window"""
+    unsaved = set()
+    app = Gio.Application.get_default()
+    for window in app.get_windows() if app else ():
+        notebook = getattr(window, 'notebook', None)
+        for page in notebook.get_children() if notebook else ():
+            for buf in getattr(page, 'textbuffer', ()):
+                gfile = buf.data.gfiletarget
+                if buf.get_modified() and gfile and gfile.get_path():
+                    unsaved.add(os.path.realpath(gfile.get_path()))
+    return unsaved
 
 
 class MeldDoc(LabeledObjectMixin, GObject.GObject):

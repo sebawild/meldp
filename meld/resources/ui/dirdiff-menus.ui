@@ -33,6 +33,10 @@
         <attribute name="label" translatable="yes">_Delete Selected</attribute>
         <attribute name="action">view.folder-delete</attribute>
       </item>
+      <item>
+        <attribute name="label" translatable="yes">Save as _Patch…</attribute>
+        <attribute name="action">view.format-selected-as-patch</attribute>
+      </item>
     </section>
     <section>
       <attribute name="id">view-section</attribute>
