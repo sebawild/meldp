@@ -102,6 +102,27 @@ def colour_lookup_with_fallback(name: str, attribute: str) -> Gdk.RGBA:
     return colour
 
 
+def get_text_colours(*names: str) -> Tuple[Gdk.RGBA, Optional[Gdk.RGBA]]:
+    """Get the background and text colour of the first style that exists
+
+    They always belong together, so the text can be read. Without a text
+    colour, the text stays as it is.
+    """
+    for scheme in (style_scheme, base_style_scheme):
+        for name in names:
+            style = scheme.get_style(name) if scheme else None
+            if not style or not style.props.background:
+                continue
+            background = Gdk.RGBA()
+            background.parse(style.props.background)
+            if not style.props.foreground:
+                return background, None
+            foreground = Gdk.RGBA()
+            foreground.parse(style.props.foreground)
+            return background, foreground
+    return colour_lookup_with_fallback(names[-1], "background"), None
+
+
 ColourMap = Mapping[str, Gdk.RGBA]
 
 

@@ -289,7 +289,13 @@ def setup_resources():
                 not os.path.exists(path)
                 or not filecmp.cmp(path + '.in', path, shallow=False)
             ):
-                shutil.copyfile(path + '.in', path)
+                try:
+                    shutil.copyfile(path + '.in', path)
+                except OSError:
+                    # Someone else may have to do this. Until then, outdated
+                    # colours are better than none.
+                    if not os.path.exists(path):
+                        raise
 
 
 def setup_settings():

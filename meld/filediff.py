@@ -56,6 +56,7 @@ from meld.recent import RecentType
 from meld.settings import bind_settings, get_meld_settings
 from meld.sourceview import (
     LanguageManager,
+    MeldSourceView,
     TextviewLineAnimationType,
     get_custom_encoding_candidates,
 )
@@ -1623,6 +1624,13 @@ class FileDiff(Gtk.Box, MeldDoc):
         self.tooltip_text = "\n".join((_("File comparison:"), *tooltip_names))
         self.label_changed.emit(self.label_text, self.tooltip_text)
 
+    @staticmethod
+    def _unmark_words(
+        buf: Gtk.TextBuffer, start: Gtk.TextIter, end: Gtk.TextIter,
+    ) -> None:
+        for name in MeldSourceView.INLINE_STYLES:
+            buf.remove_tag_by_name(name, start, end)
+
     def pre_comparison_init(self):
         self._disconnect_buffer_handlers()
         self.linediffer.clear()
@@ -1630,8 +1638,7 @@ class FileDiff(Gtk.Box, MeldDoc):
             bufferlines.clear_cache()
 
         for buf in self.textbuffer:
-            tag = buf.get_tag_table().lookup("inline")
-            buf.remove_tag(tag, buf.get_start_iter(), buf.get_end_iter())
+            self._unmark_words(buf, *buf.get_bounds())
 
         for mgr in self.msgarea_mgr:
             if mgr.get_msg_id() in self.TRANSIENT_MESSAGES:
@@ -2189,18 +2196,15 @@ class FileDiff(Gtk.Box, MeldDoc):
         need_highlighting = sorted(
             list(added_chunks) + [modified_chunks], key=merged_chunk_order)
 
-        alltags = [b.get_tag_table().lookup("inline") for b in self.textbuffer]
-
         for chunks in need_clearing:
             for i, chunk in enumerate(chunks):
                 if not chunk or chunk.tag not in ("replace", "conflict"):
                     continue
                 to_idx = 2 if i == 1 else 0
                 bufs = self.textbuffer[1], self.textbuffer[to_idx]
-                tags = alltags[1], alltags[to_idx]
 
-                bufs[0].remove_tag(tags[0], *chunk.to_iters(buffer_a=bufs[0]))
-                bufs[1].remove_tag(tags[1], *chunk.to_iters(buffer_b=bufs[1]))
+                self._unmark_words(bufs[0], *chunk.to_iters(buffer_a=bufs[0]))
+                self._unmark_words(bufs[1], *chunk.to_iters(buffer_b=bufs[1]))
 
         for chunks in need_highlighting:
             clear = chunks == modified_chunks
@@ -2209,7 +2213,11 @@ class FileDiff(Gtk.Box, MeldDoc):
                     continue
                 to_pane = 2 if merge_cache_index == 1 else 0
                 bufs = self.textbuffer[1], self.textbuffer[to_pane]
-                tags = alltags[1], alltags[to_pane]
+                tags = [
+                    buf.get_tag_table().lookup(
+                        "inline-conflict" if chunk[0] == "conflict"
+                        else "inline")
+                    for buf in bufs]
 
                 buf_from_iters = chunk.to_iters(buffer_a=bufs[0])
                 buf_to_iters = chunk.to_iters(buffer_b=bufs[1])
@@ -2217,8 +2225,8 @@ class FileDiff(Gtk.Box, MeldDoc):
                     # In a conflict, the middle pane gets highlighted twice.
                     # So don't wait until the first of them is ready.
                     if merge_cache_index == 0:
-                        bufs[0].remove_tag(tags[0], *buf_from_iters)
-                    bufs[1].remove_tag(tags[1], *buf_to_iters)
+                        self._unmark_words(bufs[0], *buf_from_iters)
+                    self._unmark_words(bufs[1], *buf_to_iters)
 
                 # We don't use self.buffer_texts here, as removing line
                 # breaks messes with inline highlighting in CRLF cases
@@ -2261,8 +2269,8 @@ class FileDiff(Gtk.Box, MeldDoc):
                         return
 
                     if clear:
-                        bufs[0].remove_tag(tags[0], starts[0], ends[0])
-                        bufs[1].remove_tag(tags[1], starts[1], ends[1])
+                        self._unmark_words(bufs[0], starts[0], ends[0])
+                        self._unmark_words(bufs[1], starts[1], ends[1])
 
                     offsets = [ends[0].get_offset() - starts[0].get_offset(),
                                ends[1].get_offset() - starts[1].get_offset()]

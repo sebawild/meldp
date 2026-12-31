@@ -21,7 +21,11 @@ from gi.repository import Gdk, Gio, GLib, GObject, Gtk, GtkSource, Pango
 
 from meld.meldbuffer import MeldBuffer
 from meld.settings import bind_settings, get_meld_settings, settings
-from meld.style import colour_lookup_with_fallback, get_common_theme
+from meld.style import (
+    colour_lookup_with_fallback,
+    get_common_theme,
+    get_text_colours,
+)
 
 log = logging.getLogger(__name__)
 
@@ -158,6 +162,13 @@ class MeldSourceView(GtkSource.View, SourceViewHelperMixin):
         ),
     )
 
+    #: Tags for changed words, and their styles. A style scheme can have
+    #: different ones for conflicts.
+    INLINE_STYLES = {
+        "inline": ("meld:inline",),
+        "inline-conflict": ("meld:inline-conflict", "meld:inline"),
+    }
+
     replaced_entries = (
         # We replace the default GtkSourceView undo mechanism
         (Gdk.KEY_z, Gdk.ModifierType.CONTROL_MASK),
@@ -204,9 +215,10 @@ class MeldSourceView(GtkSource.View, SourceViewHelperMixin):
         self._show_line_numbers = None
 
         buf = MeldBuffer()
-        inline_tag = GtkSource.Tag.new("inline")
-        inline_tag.props.draw_spaces = True
-        buf.get_tag_table().add(inline_tag)
+        for name in self.INLINE_STYLES:
+            inline_tag = GtkSource.Tag.new(name)
+            inline_tag.props.draw_spaces = True
+            buf.get_tag_table().add(inline_tag)
         buf.create_tag("dimmed")
         self.set_buffer(buf)
         self.connect('notify::overscroll-num-lines', self.notify_overscroll)
@@ -273,9 +285,10 @@ class MeldSourceView(GtkSource.View, SourceViewHelperMixin):
             buf = self.get_buffer()
             buf.set_style_scheme(settings.style_scheme)
 
-            tag = buf.get_tag_table().lookup("inline")
-            tag.props.background_rgba = colour_lookup_with_fallback(
-                "meld:inline", "background")
+            for name, styles in self.INLINE_STYLES.items():
+                tag = buf.get_tag_table().lookup(name)
+                tag.props.background_rgba, tag.props.foreground_rgba = (
+                    get_text_colours(*styles))
             tag = buf.get_tag_table().lookup("dimmed")
             tag.props.foreground_rgba = colour_lookup_with_fallback(
                 "meld:dimmed", "foreground")

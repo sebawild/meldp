@@ -93,9 +93,11 @@ Ctrl+Shift+N, or `meldp --blank`: paste, copy the other text, paste.
 ## Dark mode
 
 Meld follows the theme of your desktop, also if that changes while it's open.
-File names in lists and the arrows for copying changes are easier to see in
-the dark than in regular Meld. If your desktop doesn't tell programs like Meld
-about its dark mode, there's *Prefer dark theme* in the preferences.
+In the dark, changed words stand out from the rest of their line much more than
+in regular Meld, whichever dark color scheme you've chosen in the preferences.
+File names in lists and the arrows for copying changes are easier to see, too.
+If your desktop doesn't tell programs like Meld about its dark mode, there's
+*Prefer dark theme* in the preferences.
 
 ## Safety
 
