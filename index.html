@@ -145,6 +145,15 @@ git show some-branch | meldp --patch -  # right out of Git</pre></li>
         decision stay as they are.</li>
     </ol>
     <p class="note">It reads unified diffs, which is what Git and <code>diff -u</code> write.</p>
+    <h3>And the other way round</h3>
+    <p>With <em>Save as Patch…</em>, meldp makes a patch from two files, from two folders, or from your changes in Git.
+      Which direction does it need? Click on the equation that you want.</p>
+    <figure class="shot">
+      <a href="img/save.png"><img src="img/save.png" width="1416" height="1134" loading="lazy"
+        alt="The window for saving a patch. Two buttons show equations: “repository + patch = working copy”, which makes your changes, and “repository = working copy + patch”, which undoes them. Below is the patch, with its lines in the same colors."></a>
+      <figcaption>Orange is what’s only in the repository, blue is what’s only in your version. Each patch is tried out on
+        a copy before you get to see it.</figcaption>
+    </figure>
   </section>
 
   <section id="merging">
