@@ -16,6 +16,7 @@ class MatcherWorker(multiprocessing.Process):
     END_TASK = -1
 
     matcher_class = myers.InlineMyersSequenceMatcher
+    word_matcher_class = myers.WordMyersSequenceMatcher
 
     def __init__(self, tasks, results):
         super().__init__()
@@ -25,12 +26,15 @@ class MatcherWorker(multiprocessing.Process):
 
     def run(self):
         while True:
-            task_id, (text1, textn) = self.tasks.get()
+            task_id, (text1, textn, whole_words) = self.tasks.get()
             if task_id == self.END_TASK:
                 break
 
             try:
-                matcher = self.matcher_class(None, text1, textn)
+                matcher_class = (
+                    self.word_matcher_class if whole_words
+                    else self.matcher_class)
+                matcher = matcher_class(None, text1, textn)
                 self.results.put((task_id, matcher.get_opcodes()))
             except Exception as e:
                 log.error("Exception while running diff: %s", e)
@@ -69,7 +73,7 @@ class CachedSequenceMatcher:
         GLib.idle_add(self.thread.start)
 
     def stop(self) -> None:
-        self.tasks.put((MatcherWorker.END_TASK, ('', '')))
+        self.tasks.put((MatcherWorker.END_TASK, ('', '', False)))
         if self.thread.is_alive():
             self.thread.join(self.TASK_GRACE_PERIOD)
             if self.thread.exitcode is None:
@@ -91,8 +95,13 @@ class CachedSequenceMatcher:
         self.thread = None
         gc.collect()
 
-    def match(self, text1, textn, cb):
-        texts = (text1, textn)
+    def match(self, text1, textn, cb, whole_words=False):
+        """Compare two texts, and call `cb` with the result
+
+        :param whole_words: Whether a word with a difference counts as
+            different altogether, rather than letter by letter
+        """
+        texts = (text1, textn, whole_words)
         try:
             self.cache[texts][1] = time.time()
             opcodes = self.cache[texts][0]

@@ -134,6 +134,7 @@ class FileDiff(Gtk.Box, MeldDoc):
         ('ignore-blank-lines', 'ignore-blank-lines'),
         ('show-overview-map', 'show-overview-map'),
         ('overview-map-style', 'overview-map-style'),
+        ('mark-whole-words', 'mark-whole-words'),
     )
 
     ignore_blank_lines = GObject.Property(
@@ -143,6 +144,7 @@ class FileDiff(Gtk.Box, MeldDoc):
         default=False,
     )
     show_overview_map = GObject.Property(type=bool, default=True)
+    mark_whole_words = GObject.Property(type=bool, default=False)
     overview_map_style = GObject.Property(type=str, default='chunkmap')
 
     actiongutter0 = Gtk.Template.Child()
@@ -309,6 +311,7 @@ class FileDiff(Gtk.Box, MeldDoc):
         self.syncpoints = Syncpoints(num_panes, get_mark_line)
         self.in_nested_textview_gutter_expose = False
         self._cached_match = CachedSequenceMatcher(self.scheduler)
+        self.connect("notify::mark-whole-words", self._mark_words_again)
 
         # Set up property actions for statusbar toggles
         sourceview_prop_actions = [
@@ -1631,6 +1634,14 @@ class FileDiff(Gtk.Box, MeldDoc):
         for name in MeldSourceView.INLINE_STYLES:
             buf.remove_tag_by_name(name, start, end)
 
+    def _mark_words_again(self, *args) -> None:
+        chunks = list(self.linediffer.all_changes())
+        if not self._cached_match or not chunks:
+            return
+        for buf in self.textbuffer:
+            self._unmark_words(buf, *buf.get_bounds())
+        self.on_diffs_changed(self.linediffer, ((), chunks, ()))
+
     def pre_comparison_init(self):
         self._disconnect_buffer_handlers()
         self.linediffer.clear()
@@ -2248,7 +2259,7 @@ class FileDiff(Gtk.Box, MeldDoc):
 
                 def apply_highlight(
                         bufs, tags, start_marks, end_marks, texts, to_pane,
-                        chunk, clear, matches):
+                        chunk, clear, whole_words, matches):
                     starts = [bufs[0].get_iter_at_mark(start_marks[0]),
                               bufs[1].get_iter_at_mark(start_marks[1])]
                     ends = [bufs[0].get_iter_at_mark(end_marks[0]),
@@ -2260,6 +2271,10 @@ class FileDiff(Gtk.Box, MeldDoc):
                     bufs[1].delete_mark(end_marks[1])
 
                     if not self.linediffer.has_chunk(to_pane, chunk):
+                        return
+
+                    if whole_words != self.mark_whole_words:
+                        # The setting has changed in the meantime
                         return
 
                     text1 = bufs[0].get_text(starts[0], ends[0], False)
@@ -2319,8 +2334,10 @@ class FileDiff(Gtk.Box, MeldDoc):
                 ]
                 match_cb = functools.partial(
                     apply_highlight, bufs, tags, start_marks, end_marks, (text1, textn),
-                    to_pane, chunk, clear and chunk[0] != "conflict")
-                self._cached_match.match(text1, textn, match_cb)
+                    to_pane, chunk, clear and chunk[0] != "conflict",
+                    self.mark_whole_words)
+                self._cached_match.match(
+                    text1, textn, match_cb, self.mark_whole_words)
 
         self._cached_match.clean(self.linediffer.diff_count())
 

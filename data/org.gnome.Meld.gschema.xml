@@ -89,6 +89,11 @@
           <summary>Color scheme to use for syntax highlighting</summary>
           <description>Used by GtkSourceView to determine colors for syntax highlighting</description>
       </key>
+      <key name="mark-whole-words" type='b'>
+          <default>false</default>
+          <summary>Mark whole words</summary>
+          <description>If true, words that differ are marked as a whole in changed lines. Otherwise, only the letters that differ are marked.</description>
+      </key>
       <key name="enable-space-drawer" type='b'>
           <default>false</default>
           <summary>Draw whitespace</summary>

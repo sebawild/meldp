@@ -99,6 +99,13 @@ File names in lists and the arrows for copying changes are easier to see, too.
 If your desktop doesn't tell programs like Meld about its dark mode, there's
 *Prefer dark theme* in the preferences.
 
+## Changed words
+
+In changed lines, Meld marks the letters that differ: "hree" and "wo" if "three"
+has become "two". With *Mark whole words, not only the letters that differ* in
+the preferences, it's always the whole word. A TeX command such as `\cref` is a
+word, too. Open comparisons switch right away.
+
 ## Safety
 
 * Applying a patch only writes a file if GNU patch and an independent check

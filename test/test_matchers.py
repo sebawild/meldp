@@ -1,6 +1,9 @@
 
+import random
 import unittest
 from unittest import mock
+
+import pytest
 
 from meld.matchers import myers
 from meld.matchers.helpers import CachedSequenceMatcher
@@ -67,3 +70,70 @@ def test_nothing_happens_after_stopping():
     matcher.enqueue_task(("a", "c"), callback)
     assert not matcher.check_results()
     assert scheduler.add_task.call_count == 1
+
+
+def get_marked(a, b):
+    chunks = myers.WordMyersSequenceMatcher(None, a, b).get_opcodes()
+    return [
+        (a[chunk.start_a:chunk.end_a], b[chunk.start_b:chunk.end_b])
+        for chunk in chunks if chunk.tag != "equal"]
+
+
+@pytest.mark.parametrize("a, b, marked", [
+    ("uses three lemmas", "uses two lemmas", [("three", "two")]),
+    # Nothing to mark on one side
+    ("a stable sort", "a stable, sort", [("", ",")]),
+    (r"\cite{Knuth98}", r"\cite{Knuth1998}", [("Knuth98", "Knuth1998")]),
+    (r"by \cref{a}", r"by \Cref{a}", [(r"\cref", r"\Cref")]),
+    (r"$n \log n$", r"$n \log_2 n$", [("", "_2")]),
+    (r"a\\b", r"a\\c", [("b", "c")]),
+    (r"5\% a", r"5\_ a", [(r"\%", r"\_")]),
+    ("I don't", "I can't", [("don't", "can't")]),
+    ("the naïve way", "the nai\u0308ve way", [("naïve", "nai\u0308ve")]),
+    ("漢字仮名", "漢語仮名", [("字", "語")]),
+    # Spaces don't count as much as words
+    ("we refer the reader to the survey for a detailed account of the history",
+     "for a detailed account of the history, we refer to the survey",
+     [("we refer the reader to the survey ", ""),
+      ("", ", we refer to the survey")]),
+    ("a  b", "a b", [(" ", "")]),
+    (" ", "\n", [(" ", "\n")]),
+    ("one\r\ntwo", "one\ntwo", [("\r\n", "\n")]),
+    ("", "new", [("", "new")]),
+    ("same", "same", []),
+])
+def test_word_matcher(a, b, marked):
+    assert get_marked(a, b) == marked
+
+
+def test_word_matcher_is_complete():
+    rand = random.Random(1)
+    pieces = [
+        "a", "b", "ab", " ", " ", "\n", "\r\n", "\\", "_", "'", ",", "1", "é",
+        "e\u0301", "\u0301", "漢", "😀"]
+    for _ in range(3000):
+        a, b = (
+            "".join(rand.choices(pieces, k=rand.randrange(25)))
+            for _ in range(2))
+        assert "".join(myers.WordMyersSequenceMatcher.split(a)) == a
+        end_a = end_b = 0
+        for chunk in myers.WordMyersSequenceMatcher(None, a, b).get_opcodes():
+            # Together, the parts are the texts, and equal parts are equal
+            assert (chunk.start_a, chunk.start_b) == (end_a, end_b)
+            _, start_a, end_a, start_b, end_b = chunk
+            assert end_a > start_a or end_b > start_b
+            if chunk.tag == "equal":
+                assert a[start_a:end_a] == b[start_b:end_b]
+        assert (end_a, end_b) == (len(a), len(b))
+
+
+def test_letters_and_words_are_cached_separately():
+    matcher = CachedSequenceMatcher(mock.Mock())
+    matcher.cache["a", "b", False] = ["letters", 0]
+    matcher.cache["a", "b", True] = ["words", 0]
+    callback = mock.Mock()
+    with mock.patch(
+            "meld.matchers.helpers.GLib.idle_add", lambda func: func()):
+        matcher.match("a", "b", callback)
+        matcher.match("a", "b", callback, whole_words=True)
+    assert callback.mock_calls == [mock.call("letters"), mock.call("words")]

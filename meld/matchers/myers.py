@@ -15,7 +15,10 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import difflib
+import itertools
+import re
 import typing
+import unicodedata
 
 if typing.TYPE_CHECKING:
     from gi.repository import Gtk
@@ -367,6 +370,100 @@ class InlineMyersSequenceMatcher(MyersSequenceMatcher):
             a = indexed_a
             b = indexed_b
         return (a, b)
+
+
+class WordMyersSequenceMatcher(MyersSequenceMatcher):
+    """Compare two strings word by word
+
+    The result refers to the characters of the strings, just like that of
+    `InlineMyersSequenceMatcher`, but no difference starts or ends in a word.
+    """
+
+    # Chinese and Japanese don't have spaces between words
+    ideographs = "\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"
+    letter = rf"[^\W_{ideographs}]"
+    token_re = re.compile(
+        # A line break in TeX, and escaped characters
+        r"\\(?:[^\w\s]|_)"
+        # Words, with apostrophes, and TeX commands
+        rf"|\\?{letter}+(?:['\u2019]{letter}+)*"
+        r"|\r\n|.", re.DOTALL)
+
+    def __init__(self, isjunk=None, a="", b=""):
+        self.tokens_a = self.split(a)
+        self.tokens_b = self.split(b)
+        # The indexes of everything that isn't space. If spaces counted as much
+        # as words, then the best match would often be one with many spaces.
+        self.words_a, self.words_b = (
+            [i for i, token in enumerate(tokens) if not token.isspace()]
+            for tokens in (self.tokens_a, self.tokens_b))
+        super().__init__(
+            isjunk,
+            [self.tokens_a[i] for i in self.words_a],
+            [self.tokens_b[i] for i in self.words_b])
+
+    @classmethod
+    def split(cls, text):
+        tokens = []
+        after_mark = False
+        for token in cls.token_re.findall(text):
+            # Combining characters, such as accents, are part of the word
+            is_mark = unicodedata.category(token[0]).startswith("M")
+            if tokens and tokens[-1][-1].isalnum() and is_mark:
+                tokens[-1] += token
+                after_mark = True
+            elif after_mark and (is_mark or token[0].isalnum()):
+                tokens[-1] += token
+                after_mark = is_mark
+            else:
+                tokens.append(token)
+                after_mark = False
+        return tokens
+
+    def get_token_matches(self):
+        """Give the start of each match in both lists of tokens, and its size
+
+        That's the words that match, and the same space next to them.
+        """
+        start_a = start_b = 0
+        words = [
+            (self.words_a[block[0] + i], self.words_b[block[1] + i], 1)
+            for block in self.get_matching_blocks() for i in range(block[2])]
+        for word_a, word_b, size in [
+                *words, (len(self.tokens_a), len(self.tokens_b), 0)]:
+            between_a = self.tokens_a[start_a:word_a]
+            between_b = self.tokens_b[start_b:word_b]
+            prefix = find_common_prefix(between_a, between_b)
+            yield start_a, start_b, prefix
+            suffix = find_common_suffix(between_a[prefix:], between_b[prefix:])
+            yield word_a - suffix, word_b - suffix, suffix + size
+            start_a, start_b = word_a + size, word_b + size
+
+    def get_opcodes(self):
+        offsets_a = [0, *itertools.accumulate(map(len, self.tokens_a))]
+        offsets_b = [0, *itertools.accumulate(map(len, self.tokens_b))]
+        opcodes = []
+
+        def add(tag, *position):
+            if opcodes and opcodes[-1].tag == tag == "equal":
+                _, start_a, _, start_b, _ = opcodes.pop()
+                position = start_a, position[1], start_b, position[3]
+            opcodes.append(DiffChunk(tag, *position))
+
+        end_a = end_b = 0
+        for token_a, token_b, size in self.get_token_matches():
+            start_a, start_b = offsets_a[token_a], offsets_b[token_b]
+            if start_a > end_a or start_b > end_b:
+                tag = (
+                    "insert" if start_a == end_a else
+                    "delete" if start_b == end_b else "replace")
+                add(tag, end_a, start_a, end_b, start_b)
+                end_a, end_b = start_a, start_b
+            if size:
+                end_a = offsets_a[token_a + size]
+                end_b = offsets_b[token_b + size]
+                add("equal", start_a, end_a, start_b, end_b)
+        return opcodes
 
 
 class SyncPointMyersSequenceMatcher(MyersSequenceMatcher):

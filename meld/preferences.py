@@ -267,6 +267,7 @@ class PreferencesDialog(Gtk.Dialog):
     checkbutton_show_commit_margin = Gtk.Template.Child()
     checkbutton_show_line_numbers = Gtk.Template.Child()
     checkbutton_show_overview_map = Gtk.Template.Child()
+    checkbutton_mark_whole_words = Gtk.Template.Child()
     checkbutton_show_whitespace = Gtk.Template.Child()
     checkbutton_spaces_instead_of_tabs = Gtk.Template.Child()
     checkbutton_use_syntax_highlighting = Gtk.Template.Child()
@@ -299,6 +300,7 @@ class PreferencesDialog(Gtk.Dialog):
             ('show-line-numbers', self.checkbutton_show_line_numbers, 'active'),  # noqa: E501
             ('prefer-dark-theme', self.checkbutton_prefer_dark_theme, 'active'),  # noqa: E501
             ('highlight-syntax', self.checkbutton_use_syntax_highlighting, 'active'),  # noqa: E501
+            ('mark-whole-words', self.checkbutton_mark_whole_words, 'active'),  # noqa: E501
             ('enable-space-drawer', self.checkbutton_show_whitespace, 'active'),  # noqa: E501
             ('use-system-editor', self.system_editor_checkbutton, 'active'),
             ('custom-editor-command', self.custom_edit_command_entry, 'text'),
