@@ -9,9 +9,9 @@
   <!-- FIXME: delete background should be @theme_bg_color; line should be shaded of that -->
   <style name="meld:delete" background="#ffffff" foreground="#d99a94" line-background="#cccccc"/>
   <style name="meld:error" background="#fce94f" foreground="#faad3d" line-background="#fdf8cd"/>
-  <!-- Changed words. These are as bright as white text allows, on dark lines. -->
-  <style name="meld:inline" background="#2f76d0" foreground="#ffffff"/>
-  <style name="meld:inline-conflict" background="#c8403b" foreground="#ffffff"/>
+  <!-- Changed words. These are bright, with dark text, on dark lines. -->
+  <style name="meld:inline" background="#8cc2ff" foreground="#00172e"/>
+  <style name="meld:inline-conflict" background="#ff9d95" foreground="#2b0504"/>
   <style name="meld:current-line-highlight" foreground="#eeeeee" background="#rgba(17, 17, 0, 0.25)"/>
   <style name="meld:unknown-text" foreground="#aaaaaa"/>
   <style name="meld:syncpoint-outline" foreground="#bbbbbb"/>
