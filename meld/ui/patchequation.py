@@ -18,123 +18,22 @@ equation, there's no doubt: both files stay where they are in the comparison,
 and the patch is on the side of the file that you need it for.
 """
 
-from typing import Callable, List, Optional, Sequence, Tuple, Union
+from typing import List, Optional, Sequence, Tuple, Union
 
-import cairo
-from gi.repository import Gdk, Gtk, Pango
+from gi.repository import Gtk, Pango
 
 from meld.conf import _
-
-WIDTH, HEIGHT = 46, 56
+from meld.ui.pictograms import (
+    FIRST,
+    SECOND,
+    Draw,
+    Pictogram,
+    draw_patch,
+    draw_version,
+)
 
 #: A sign, or a picture with its title
-Part = Union[str, Tuple[Callable[[cairo.Context], None], str]]
-
-#: Colours for lines that are only in one of the files. They work on dark and
-#: light backgrounds, and aren't red or green, because the same line can be an
-#: addition or a removal.
-FIRST, SECOND = (0.93, 0.53, 0.11), (0.24, 0.55, 0.93)
-
-
-class Pictogram(Gtk.DrawingArea):
-    """A file, a folder or a patch, with coloured lines for what differs"""
-
-    def __init__(
-        self, draw: Callable[[cairo.Context], None], scale: float = 1,
-    ):
-        super().__init__(
-            visible=True, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
-        self.set_size_request(round(WIDTH * scale), round(HEIGHT * scale))
-        self._scale = scale
-        self._draw_shape = draw
-        self.connect('draw', self._on_draw)
-
-    def _on_draw(self, widget: Gtk.Widget, context: cairo.Context) -> bool:
-        colour = self.get_style_context().get_color(self.get_state_flags())
-        Gdk.cairo_set_source_rgba(context, colour)
-        context.scale(self._scale, self._scale)
-        context.set_line_width(2 if self._scale == 1 else 3)
-        context.set_line_join(cairo.LineJoin.ROUND)
-        context.set_line_cap(cairo.LineCap.ROUND)
-        self._draw_shape(context)
-        return False
-
-
-def _draw_page(context: cairo.Context) -> None:
-    fold = 13
-    context.move_to(4, 2)
-    context.line_to(WIDTH - 4 - fold, 2)
-    context.line_to(WIDTH - 4, 2 + fold)
-    context.line_to(WIDTH - 4, HEIGHT - 2)
-    context.line_to(4, HEIGHT - 2)
-    context.close_path()
-    context.stroke()
-    context.move_to(WIDTH - 4 - fold, 2)
-    context.line_to(WIDTH - 4 - fold, 2 + fold)
-    context.line_to(WIDTH - 4, 2 + fold)
-    context.stroke()
-
-
-def _draw_folder(context: cairo.Context) -> None:
-    context.move_to(2, 50)
-    context.line_to(2, 10)
-    context.line_to(16, 10)
-    context.line_to(21, 16)
-    context.line_to(WIDTH - 2, 16)
-    context.line_to(WIDTH - 2, 50)
-    context.close_path()
-    context.stroke()
-
-
-def _draw_line(
-    context: cairo.Context, y: float,
-    colour: Optional[Tuple[float, float, float]] = None,
-    start: float = 11, end: float = WIDTH - 11,
-) -> None:
-    context.save()
-    context.set_line_width(4)
-    if colour:
-        context.set_source_rgb(*colour)
-    else:
-        context.push_group()
-    context.move_to(start, y)
-    context.line_to(end, y)
-    context.stroke()
-    if not colour:
-        context.pop_group_to_source()
-        context.paint_with_alpha(0.35)
-    context.restore()
-
-
-def draw_version(
-    is_folder: bool, colour: Tuple[float, float, float],
-) -> Callable[[cairo.Context], None]:
-    def draw(context: cairo.Context) -> None:
-        if is_folder:
-            _draw_folder(context)
-            lines = (24.5, 33, 41.5)
-        else:
-            _draw_page(context)
-            lines = (24, 33, 42)
-        for y, line in zip(lines, (None, colour, None)):
-            _draw_line(context, y, line)
-    return draw
-
-
-def draw_patch(
-    removed: Tuple[float, float, float], added: Tuple[float, float, float],
-) -> Callable[[cairo.Context], None]:
-    def draw(context: cairo.Context) -> None:
-        _draw_page(context)
-        for y, colour, is_added in ((25, removed, False), (39, added, True)):
-            _draw_line(context, y, colour, start=22, end=WIDTH - 11)
-            context.move_to(10, y)
-            context.line_to(16, y)
-            if is_added:
-                context.move_to(13, y - 3)
-                context.line_to(13, y + 3)
-            context.stroke()
-    return draw
+Part = Union[str, Tuple[Draw, str]]
 
 
 class PatchEquation(Gtk.RadioButton):
@@ -155,7 +54,7 @@ class PatchEquation(Gtk.RadioButton):
         super().__init__(visible=True, draw_indicator=False, group=group)
         self.get_style_context().add_class('patch-equation')
 
-        versions: List[Tuple[Callable[[cairo.Context], None], str]] = [
+        versions: List[Tuple[Draw, str]] = [
             (draw_version(are_folders, colour), title)
             for colour, title in zip((FIRST, SECOND), titles)]
         lines = (FIRST, SECOND) if is_forward else (SECOND, FIRST)

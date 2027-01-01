@@ -30,6 +30,7 @@ from meld import automerge, safewrite, tree
 from meld.conf import _, ngettext
 from meld.const import MAX_LISTED_FILES
 from meld.externalhelpers import open_files_external
+from meld.gitversions import GitVersions, View
 from meld.iohelpers import trash_or_confirm
 from meld.melddoc import MeldDoc, find_unsaved_files
 from meld.misc import error_dialog, modal_dialog, read_pipe_iter
@@ -38,11 +39,20 @@ from meld.patchdialog import PatchDialog, PatchInfo, Scope
 from meld.recent import RecentType
 from meld.settings import bind_settings, settings
 from meld.style import colour_lookup_with_fallback
+from meld.ui.pictograms import Origin
 from meld.ui.vcdialogs import CommitDialog, PushDialog
 from meld.vc import _null, get_vcs
 from meld.vc._vc import Entry
+from meld.vc.staging import (
+    StagingError,
+    find_staged_files,
+    is_about_staged,
+)
 
 log = logging.getLogger(__name__)
+
+#: Most tabs to open at once without asking
+MAX_TABS = 10
 
 
 def cleanup_temp():
@@ -223,6 +233,7 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             ('open-external', self.action_open_external),
             ('previous-change', self.action_previous_change),
             ('refresh', self.action_refresh),
+            ('stage-changes', self.action_stage_changes),
             ('vc-add', self.action_add),
             ('vc-unstage', self.action_unstage),
             ('vc-commit', self.action_commit),
@@ -558,9 +569,16 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             if not self.model.is_folder(it, 0, path):
                 self.run_diff(path)
 
-    def run_diff(self, path):
+    def run_diff(self, path, view: View = View.All):
+        """Open a comparison for a file
+
+        :param view: Which versions to compare, if that's possible
+        """
         if os.path.isdir(path):
             self.create_diff_signal.emit([Gio.File.new_for_path(path)], {})
+            return
+
+        if self._compare_git_versions(path, view):
             return
 
         basename = os.path.basename(path)
@@ -607,6 +625,7 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
                     'merge_output': Gio.File.new_for_path(path),
                 }
             meta['prompt_resolve'] = True
+            meta['origins'] = [Origin.Side, Origin.Result, Origin.Side]
         else:
             remote_label = _("%s — repository") % basename
             comp_path = self.vc.get_path_for_repo_file(path)
@@ -620,6 +639,8 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
                 meta['labels'] = (remote_label, None)
                 meta['tablabel'] = _("%s (repository, working)") % basename
             kwargs = {}
+            meta['origins'] = [
+                Origin.File if p == path else Origin.Commit for p in diffs]
             patch.titles, patch.captions = self._describe_versions()
             patch.old = diffs.index(comp_path)
             if vc_entry is None or vc_entry.state in (
@@ -635,6 +656,73 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             [Gio.File.new_for_path(d) for d in diffs],
             kwargs,
         )
+
+    def _compare_git_versions(self, path: str, view: View) -> bool:
+        """Open a comparison that can also show what's staged
+
+        :returns: Whether that's possible for this file
+        """
+        if self.vc.NAME != "Git" or not os.path.isfile(path):
+            return False
+        entry = self.vc.get_entry(path)
+        if entry and entry.state == tree.STATE_CONFLICT:
+            return False
+        try:
+            versions = GitVersions(
+                self.vc.root, path, view,
+                left_is_local=self.props.left_is_local)
+            files = versions.load_files()
+        except StagingError as err:
+            if view is View.All:
+                return False
+            error_dialog(
+                _("“{name}” can’t be staged in parts").format(
+                    name=os.path.basename(path)),
+                GLib.markup_escape_text(str(err)))
+            return True
+        self.create_diff_signal.emit(files, {'meta': {
+            'parent': self, 'prompt_resolve': False, **versions.get_meta()}})
+        return True
+
+    def action_stage_changes(self, *args) -> None:
+        """Open all selected files for choosing what to stage"""
+        files: List[str] = []
+        for path in self._get_selected_files():
+            if os.path.isdir(path):
+                files += [
+                    p for p in self._find_changed_files([path])
+                    if self.vc.get_entry(p).state != tree.STATE_CONFLICT]
+            elif path not in files:
+                files.append(path)
+        if not files:
+            self.error_bell()
+            return
+        if len(files) > MAX_TABS:
+            response = modal_dialog(
+                primary=_("Open {n} tabs?").format(n=len(files)),
+                secondary=_("There’s one for each changed file."),
+                buttons=(
+                    (_("_Cancel"), Gtk.ResponseType.CANCEL, None),
+                    (_("_Open"), Gtk.ResponseType.OK,
+                     Gtk.STYLE_CLASS_SUGGESTED_ACTION),
+                ),
+                parent=self, messagetype=Gtk.MessageType.QUESTION)
+            if response != Gtk.ResponseType.OK:
+                return
+        for path in files:
+            self.run_diff(path, View.Unstaged)
+
+    def on_staging_changed(self, path: Optional[str]) -> None:
+        """Something has been staged or committed in another tab"""
+        if not self.vc or self.vc.NAME != "Git":
+            return
+        if path and not path.startswith(self.location.rstrip(os.sep) + os.sep):
+            return
+        if path and self.find_iter_by_name(path):
+            self.on_file_changed(path)
+        elif os.path.isdir(self.location):
+            # It may be a file that hasn't been in the list so far
+            self.refresh()
 
     def _describe_versions(self) -> Tuple[List[str], List[str]]:
         """What to call the versions, and the directions of a patch"""
@@ -768,6 +856,10 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
         valid_actions = self.vc.get_valid_actions(path_states)
         action_sensitivity = {
             'compare': 'compare' in valid_actions,
+            'stage-changes': self.vc.NAME == "Git" and bool(paths) and all(
+                state not in (tree.STATE_CONFLICT, tree.STATE_REMOVED,
+                              tree.STATE_MISSING, tree.STATE_IGNORED)
+                for state in states),
             'vc-add': 'add' in valid_actions,
             'vc-unstage': 'unstage' in valid_actions,
             'vc-commit': 'commit' in valid_actions,
@@ -876,10 +968,25 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             self.vc.push(self.runner)
 
     def action_commit(self, *args):
-        response, commit_msg = CommitDialog(self).run()
+        selected = self._get_selected_files()
+        staged, prefer_staged = [], False
+        if self.vc.NAME == "Git":
+            try:
+                staged = find_staged_files(self.vc.root)
+                prefer_staged = bool(staged) and is_about_staged(
+                    self.vc.root, selected, [name for _kind, name in staged])
+            except StagingError:
+                # Git is going to say more about it
+                log.exception("Couldn't find staged files")
+        dialog = CommitDialog(
+            self, self.vc.root, vc=self.vc, selected=selected, staged=staged,
+            prefer_staged=prefer_staged)
+        response, commit_msg = dialog.run()
         if response == Gtk.ResponseType.OK:
-            self.vc.commit(
-                self.runner, self._get_selected_files(), commit_msg)
+            if dialog.only_staged:
+                self.vc.commit(self.runner, [], commit_msg)
+            else:
+                self.vc.commit(self.runner, selected, commit_msg)
 
     def action_add(self, *args):
         self.vc.add(self.runner, self._get_selected_files())
@@ -1038,13 +1145,13 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
         while it:
             if name == path:
                 return it
-            elif name.startswith(path):
+            elif name.startswith(path.rstrip(os.sep) + os.sep):
                 child = self.model.iter_children(it)
                 while child:
                     path = self.model.get_file_path(child)
                     if name == path:
                         return child
-                    elif name.startswith(path):
+                    elif name.startswith(path + os.sep):
                         break
                     else:
                         child = self.model.iter_next(child)

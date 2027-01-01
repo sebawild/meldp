@@ -73,8 +73,8 @@ after taking over a part of the patch.
   picks the one that fits. *Show All* opens the list with the others.
 * If the other pane isn't empty, the patch opens in a new tab. With unsaved
   changes, Meld asks whether to save these first.
-* In folder comparisons and in the Git view, Ctrl+Shift+V opens the list for that
-  folder.
+* In folder comparisons and in the Git view, Ctrl+Shift+V or the button *Paste
+  Patch* opens the list of all files in the patch, and how it fits that folder.
 
 ## Making patches
 
@@ -164,6 +164,50 @@ previous part, Alt+Left and Alt+Right copy it. Alt+Page Down and Alt+Page Up mov
 the cursor to the other side, to the same part. Other changes stay as they are,
 and undo also brings back the parts.
 
+## Staging
+
+A comparison with Git has a bar at the top with the two versions that it shows:
+
+* *All Changes*: from the last commit to your file, as always
+* *Not Staged*: from the staging area to your file
+* *Staged*: from the last commit to the staging area
+
+To choose what goes into the next commit, switch to *Not Staged* with Alt+G,
+copy changes to the left with Alt+Left, and save with Ctrl+S. Ctrl+S saves the
+staged version here, even though the cursor is still in your file. Saving it
+only changes the staging area, and never your file. Everything in *Parts of a
+change* works here, too, so unlike in `git add -p`, it's possible to stage some
+words of a line. You can even edit the staged version.
+
+To take something back, go to *Staged*, and copy it from the last commit to the
+staged version. If you take back all of a new file, it's unversioned again.
+
+*Commit…* commits what's staged, and nothing else. In the view of a repository,
+*Stage Changes* opens the selected files like this, or all changed files in a
+folder. *Commit…* there asks if you mean what's staged or the selected files as
+they are now.
+
+If you use Git in a terminal at the same time, the comparison is up to date when
+you're back in the window. If you have unsaved changes to the staged version by
+then, it's your decision which one to keep.
+
+This doesn't work for files with conflicts, for symbolic links, and for files
+that go through a filter such as Git LFS. They open as before.
+
+### What a pane shows
+
+An icon next to the name says what the text below it is, and the tooltip has the
+details:
+
+* a page: a file
+* a dot on a line: a version from the repository, also in `git difftool`
+* a page with a green check mark: the staging area. The bar above the pane is
+  green, too.
+* a page with a plus or minus: a file with a patch applied or taken back
+* a page with dots: what a patch expects to find
+* branches: the two versions of a merge, and the result
+* lines without a page: text that isn't in any file
+
 ## Folders
 
 *File Filters* (F8) has two new entries, *Only on the Left* and *Only on the
@@ -218,6 +262,9 @@ word, too. Open comparisons switch right away.
 * With synchronization points, the comparison is always up to date. Regular Meld
   doesn't update it after an edit, so that the next Alt+Right may overwrite
   other lines than the ones it shows.
+* The staging area only changes when you save the staged version. If someone else
+  has staged something in the meantime, meldp asks first. What it shows after
+  saving is what Git really has.
 * *Revert* during `git mergetool` doesn't lose the merge any more. In regular
   Meld, the result then ends up in a temporary file.
 

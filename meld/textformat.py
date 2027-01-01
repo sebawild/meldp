@@ -71,10 +71,15 @@ class TextFormat:
         self.newlines: List[str] = [
             ending for ending, _
             in collections.Counter(self._endings).most_common()]
-        self._usual_newline = (self.newlines or [newline])[0]
+        #: What new lines end with
+        self.usual_newline = (self.newlines or [newline])[0]
         #: Whether the last line has a line ending like all the others
         self.has_final_newline = (
             len(self._endings) == len(self._lines) or not decoded)
+
+    def has_text(self, text: str) -> bool:
+        """Whether this is the text, apart from the kinds of line endings"""
+        return LINE_ENDING.sub("\n", text) == self.text
 
     def with_text(self, text: str) -> "TextFormat":
         """Change the text, and otherwise as little of the file as possible
@@ -85,7 +90,7 @@ class TextFormat:
         if text == self.text:
             return self
         if not text:
-            return TextFormat(b"", self.charset, self._usual_newline)
+            return TextFormat(b"", self.charset, self.usual_newline)
         lines = text.split("\n")
         has_final_newline = self.has_final_newline
         if not lines[-1] and not (has_final_newline and self.content):
@@ -98,7 +103,7 @@ class TextFormat:
             endings[-1] = ""
         decoded = "".join(part for pair in zip(lines, endings) for part in pair)
         content = convert(decoded.encode(), self.charset, "UTF-8")
-        result = TextFormat(content, self.charset, self._usual_newline)
+        result = TextFormat(content, self.charset, self.usual_newline)
         if result._lines != lines:
             # This never happens, but it's too important not to check it
             raise GLib.Error.new_literal(
@@ -108,7 +113,7 @@ class TextFormat:
 
     def _choose_endings(self, lines: List[str]) -> List[str]:
         if len(self.newlines) < 2:
-            return [self._usual_newline] * len(lines)
+            return [self.usual_newline] * len(lines)
         # There are different line endings in this file. All lines that are
         # still there keep theirs, and new ones do it like the line above.
         endings = [""] * len(lines)
@@ -116,7 +121,7 @@ class TextFormat:
         for old, new, size in matcher.get_matching_blocks():
             kept = self._endings[old:old + size]
             endings[new:new + len(kept)] = kept
-        above = self._usual_newline
+        above = self.usual_newline
         for i, ending in enumerate(endings):
             if above == "\r" and ending == "\n" and not lines[i] and i:
                 # Together, these two would count as a single line ending

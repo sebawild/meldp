@@ -45,6 +45,7 @@ from meld.patchdialog import PatchInfo
 from meld.recent import RecentType
 from meld.safewrite import FileEdit, Transaction, WriteError
 from meld.settings import bind_settings
+from meld.ui.pictograms import Origin
 
 log = logging.getLogger(__name__)
 
@@ -549,16 +550,20 @@ class PatchView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
         files = [working]
         labels = [change.path if working is None or existing == change.full_path
                   else change.source or ""]
+        origins = [Origin.File]
         meta['tablabel'] = _("{name} (working)")
         if change.patched is not None or change.status is not Status.REVIEW:
             patched = write_preview("patched", name, change.patched or b"")
             files.insert(0, Gio.File.new_for_path(patched))
             labels.insert(0, patched_label)
+            origins.insert(
+                0, Origin.Unpatched if self.reverse else Origin.Patched)
             meta['tablabel'] = _("{name} (patched, working)")
         if change.status is Status.REVIEW and change.expected is not None:
             expected = write_preview("expected", name, change.expected)
             files.insert(0, Gio.File.new_for_path(expected))
             labels.insert(0, expected_label)
+            origins.insert(0, Origin.Expected)
             meta['tablabel'] = (
                 _("{name} (expected, patched, working)") if len(files) == 3
                 else _("{name} (expected, working)"))
@@ -569,9 +574,10 @@ class PatchView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             kwargs['merge_output'] = Gio.File.new_for_path(change.full_path)
             meta['make_folders'] = True
         elif self.props.left_is_local:
-            for things in (files, labels, messages):
+            for things in (files, labels, origins, messages):
                 things.reverse()
         meta['labels'] = labels
+        meta['origins'] = origins
         meta['messages'] = messages
         meta['focus_pane'] = files.index(working)
         if change.status is not Status.REVIEW:

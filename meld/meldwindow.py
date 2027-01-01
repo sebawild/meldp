@@ -114,6 +114,7 @@ class MeldWindow(Gtk.ApplicationWindow):
             "drag_data_received", self.on_widget_drag_data_received)
 
         self.connect("key-press-event", self.on_key_press_event)
+        self.connect("notify::is-active", self.on_is_active_changed)
 
         self.window_state = SavedWindowState()
         self.window_state.bind(self)
@@ -126,6 +127,12 @@ class MeldWindow(Gtk.ApplicationWindow):
         if IS_DEVEL:
             style_context = self.get_style_context()
             style_context.add_class("devel")
+
+    def on_is_active_changed(self, *args) -> None:
+        """The user may have done something in another program"""
+        doc = self.current_doc()
+        if self.is_active() and isinstance(doc, FileDiff):
+            doc.check_versions()
 
     def on_key_press_event(self, window, event: Gdk.EventKey) -> bool:
         """Handle accelerators with Alt and a letter

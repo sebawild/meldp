@@ -224,6 +224,23 @@ than your version control system does. The possible states are:
 </table>
 </section>
 
+<section id="vc-staging">
+<title>Staging changes</title>
+
+<p>
+With Git, you can choose which changes go into the next commit. Select a file,
+and click <gui style="button">Stage Changes</gui>. This compares the staged
+version, which is on the left, with your file. Copy the changes you want to the
+left, and save. This doesn't change your file.
+</p>
+
+<p>
+The bar above the files switches between all changes, those that aren't staged
+yet, and those that are. <gui style="button">Commit…</gui> commits what's
+staged, and nothing else.
+</p>
+</section>
+
 <section id="vc-state-filtering">
 <title>Version control state filtering</title>
 

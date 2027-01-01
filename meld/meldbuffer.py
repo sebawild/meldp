@@ -24,6 +24,8 @@ from gi.repository import Gio, GLib, GObject, Gtk, GtkSource
 from meld.conf import _
 from meld.settings import bind_settings
 from meld.textformat import TextFormat
+from meld.ui.pictograms import Origin
+from meld.vc.staging import StagedFile
 
 log = logging.getLogger(__name__)
 
@@ -161,6 +163,10 @@ class MeldBufferData(GObject.GObject):
         self._sourcefile = None
         self._mtime = self._disk_mtime = None
         self._known_content = None
+        #: What this text is, if that's something special
+        self.origin: Optional[Origin] = None
+        #: Where it goes instead of into a file, if it's for the next commit
+        self.staged_file: Optional[StagedFile] = None
         self.reset(gfile=None, state=MeldBufferState.EMPTY)
 
     def reset(self, gfile: Optional[Gio.File], state: MeldBufferState):
@@ -169,6 +175,8 @@ class MeldBufferData(GObject.GObject):
             # Reloading a file doesn't change where the result has to go
             self._savefile = None
             self.hides_target = False
+            self.origin = None
+            self.staged_file = None
         self.gfile = gfile
         if same_file:
             self.label = self._label

@@ -30,7 +30,8 @@ from meld.misc import error_dialog, get_modal_parent
 from meld.patch.applier import ToolMissing
 from meld.patch.creator import Creation, CreationError, NewPatch
 from meld.settings import get_meld_settings
-from meld.ui.patchequation import FIRST, SECOND, PatchEquation
+from meld.ui.patchequation import PatchEquation
+from meld.ui.pictograms import FIRST, SECOND
 
 #: There's no point in scrolling through more than this
 MAX_PREVIEW = 400_000

@@ -20,9 +20,11 @@ import functools
 import logging
 import math
 import os
+import re
 from enum import Enum
 from typing import (
     Callable,
+    Dict,
     Iterator,
     List,
     NamedTuple,
@@ -46,6 +48,7 @@ from meld.const import (
     FileLoadError,
 )
 from meld.externalhelpers import open_files_external
+from meld.gitversions import View, update_lists
 from meld.gutterrendererchunk import GutterRendererChunkLines
 from meld.iohelpers import find_shared_parent_path, prompt_save_filename
 from meld.matchers.diffutil import Differ, merged_chunk_order
@@ -93,13 +96,18 @@ from meld.splitting import (
 from meld.textformat import TextFormat
 from meld.ui.filebutton import MenuEntry
 from meld.ui.findbar import FindBar
+from meld.ui.pictograms import Origin
 from meld.ui.util import (
     make_multiobject_property_action,
     map_widgets_into_lists,
 )
 from meld.undo import UndoSequence
+from meld.vc.staging import StagingError
 
 log = logging.getLogger(__name__)
+
+#: Where `git difftool` puts versions of a file
+GIT_BLOB = re.compile(r"/git-blob-\w+/")
 
 
 def with_scroll_lock(lock_attr):
@@ -279,6 +287,7 @@ class FileDiff(Gtk.Box, MeldDoc):
     msgarea_mgr1 = Gtk.Template.Child()
     msgarea_mgr2 = Gtk.Template.Child()
     patch_bar: Gtk.Box = Gtk.Template.Child()
+    versions_bar: Gtk.Box = Gtk.Template.Child()
     readonlytoggle0 = Gtk.Template.Child()
     readonlytoggle1 = Gtk.Template.Child()
     readonlytoggle2 = Gtk.Template.Child()
@@ -461,6 +470,7 @@ class FileDiff(Gtk.Box, MeldDoc):
 
         # Manually handle GAction additions
         actions = (
+            ('stage-changes', self.action_stage_changes),
             ('split-change', self.action_split_change),
             ('split-change-into-words', self.action_split_change_into_words),
             ('join-change', self.action_join_change),
@@ -1950,6 +1960,7 @@ class FileDiff(Gtk.Box, MeldDoc):
 
             if len(gfiles) == self.num_panes:
                 if self.check_unsaved_changes():
+                    self._forget_versions()
                     self.set_files(gfiles)
             elif len(gfiles) == 1:
                 if widget in self.textview:
@@ -1961,6 +1972,7 @@ class FileDiff(Gtk.Box, MeldDoc):
                     return True
                 buffer = self.textbuffer[pane]
                 if self.check_unsaved_changes([buffer]):
+                    self._forget_versions()
                     self.set_file(pane, gfiles[0])
             return True
 
@@ -2387,10 +2399,22 @@ class FileDiff(Gtk.Box, MeldDoc):
         self.filelabel[1].props.gfile = gfile
         self.recompute_label()
 
+    def _find_pane_to_save(self, pane: int) -> int:
+        """Get the pane that is meant if the user wants to save something
+
+        After staging a change, the cursor is still in the file.
+        """
+        if not self.textbuffer[pane].get_modified():
+            for other, buf in enumerate(self.textbuffer[:self.num_panes]):
+                if buf.data.staged_file and buf.get_modified():
+                    return other
+        return pane
+
     def _set_save_action_sensitivity(self):
         pane = self._get_focused_pane()
         modified_panes = [b.get_modified() for b in self.textbuffer]
-        self.set_action_enabled('save', pane != -1 and modified_panes[pane])
+        self.set_action_enabled(
+            'save', pane != -1 and modified_panes[self._find_pane_to_save(pane)])
         self.set_action_enabled('save-all', any(modified_panes))
 
     def recompute_label(self):
@@ -2413,6 +2437,8 @@ class FileDiff(Gtk.Box, MeldDoc):
             for pane, b in enumerate(buffers)])
         for pathlabel in self.filelabel:
             pathlabel.props.parent_gfile = parent_path
+
+        self._update_origins()
 
         label = self.meta.get("tablabel", "")
         if label:
@@ -2488,17 +2514,19 @@ class FileDiff(Gtk.Box, MeldDoc):
             if buf.get_modified():
                 self.undosequence.forget_checkpoint(buf)
 
-    def replace_version(
-        self, pane: int, gfile: Gio.File, encoding: GtkSource.Encoding,
+    def replace_versions(
+        self,
+        files: Dict[int, Tuple[Gio.File, Optional[GtkSource.Encoding]]],
         keep_view: bool,
     ) -> None:
-        """Load another version of what's in a pane
+        """Load other versions of what's in some of the panes
 
+        :param files: A file and its encoding for each pane
         :param keep_view: Whether to stay at the same place. Otherwise, go to
             the first change.
         """
         self._keep_view([None], keep_view)
-        self._load_one_file(pane, gfile, encoding)
+        self._load_some_files(files)
 
     def _keep_view(
         self, gfiles: Sequence[Optional[Gio.File]], is_same: bool = True,
@@ -2589,20 +2617,22 @@ class FileDiff(Gtk.Box, MeldDoc):
             encoding: GtkSource.Encoding = None):
         self._keep_view([
             gfile if i == pane else None for i in range(self.num_panes)])
-        self._load_one_file(pane, gfile, encoding)
+        self._load_some_files({pane: (gfile, encoding)})
 
-    def _load_one_file(
-        self, pane: int, gfile: Gio.File,
-        encoding: Optional[GtkSource.Encoding],
+    def _load_some_files(
+        self, files: Dict[int, Tuple[Gio.File, Optional[GtkSource.Encoding]]],
     ) -> None:
-        """Load a file, and leave the other panes alone"""
+        """Load files, and leave the other panes alone"""
         self.pre_comparison_init()
-        if (
-            self.comparison_mode == FileComparisonMode.AutoMerge
-            or self.undosequence.has_actions_for(self.textbuffer[pane])
-        ):
+        if self.comparison_mode == FileComparisonMode.AutoMerge or any(
+                self.undosequence.has_actions_for(self.textbuffer[pane])
+                for pane in files):
             self._clear_undo()
-        self.load_file_in_pane(pane, gfile, encoding)
+        for pane, (gfile, encoding) in files.items():
+            # Nothing can start before all of them are there
+            self.textbuffer[pane].data.state = MeldBufferState.LOADING
+        for pane, (gfile, encoding) in files.items():
+            self.load_file_in_pane(pane, gfile, encoding)
 
     def load_file_in_pane(
             self,
@@ -2624,6 +2654,8 @@ class FileDiff(Gtk.Box, MeldDoc):
         self._pin = None
 
         buf = self.textbuffer[pane]
+        if not (buf.data.gfile and gfile.equal(buf.data.gfile)):
+            self.filelabel[pane].props.custom_label = None
         buf.data.reset(gfile, MeldBufferState.LOADING)
         self.file_open_button[pane].props.file = gfile
 
@@ -3087,6 +3119,15 @@ class FileDiff(Gtk.Box, MeldDoc):
         if labels:
             for i, label in enumerate(labels):
                 self.filelabel[i].props.custom_label = label
+        for buf, origin in zip(self.textbuffer, meta.get('origins', ())):
+            buf.data.origin = origin
+        versions = meta.get('versions')
+        if versions:
+            for buf, label in zip(self.textbuffer, labels):
+                if label:
+                    buf.data.label = label
+            versions.attach(self, self.versions_bar)
+        self.recompute_label()
 
         # Explanations of what the panes show, given as pairs of a title
         # and a text for each pane
@@ -3095,6 +3136,62 @@ class FileDiff(Gtk.Box, MeldDoc):
             mgr.add_dismissable_msg(
                 'dialog-information-symbolic', primary, secondary,
                 self.msgarea_mgr)
+
+    def _forget_versions(self) -> None:
+        """Turn this into a comparison of any two files"""
+        versions = self.meta.get('versions')
+        if versions:
+            versions.detach()
+        for key in ('labels', 'origins', 'patch', 'tablabel', 'versions'):
+            self.meta.pop(key, None)
+
+    @property
+    def is_loading(self) -> bool:
+        return bool(self._num_loading)
+
+    def check_versions(self) -> None:
+        """The user is back, and may have used Git in the meantime"""
+        versions = self.meta.get('versions')
+        if versions:
+            versions.check()
+
+    def on_container_switch_in_event(self, window) -> None:
+        super().on_container_switch_in_event(window)
+        self.check_versions()
+
+    def action_stage_changes(self, *args) -> None:
+        """Show what isn't staged yet, for choosing what should be"""
+        versions = self.meta.get('versions')
+        if versions:
+            versions.show(View.Unstaged)
+        else:
+            self.error_bell()
+
+    def _guess_origin(self, pane: int) -> Origin:
+        """Find out what a pane shows if nobody has told us"""
+        gfile = self.textbuffer[pane].data.gfiletarget
+        if not gfile:
+            return Origin.Text
+        if self.num_panes == 3 and self.textbuffer[1].data.savefile:
+            return Origin.Result if pane == 1 else Origin.Side
+        if GIT_BLOB.search(gfile.get_path() or ""):
+            return Origin.Commit
+        return Origin.File
+
+    def _update_origins(self) -> None:
+        for pane in range(self.num_panes):
+            data = self.textbuffer[pane].data
+            origin = data.origin or self._guess_origin(pane)
+            self.filelabel[pane].set_origin(origin)
+            toolbar = self.file_toolbar[pane].get_style_context()
+            button = self.file_save_button[pane]
+            if origin is Origin.Staged:
+                toolbar.add_class('staged')
+                button.set_tooltip_text(
+                    _("Save this version into the staging area"))
+            else:
+                toolbar.remove_class('staged')
+                button.set_tooltip_text(_("Save file in this pane"))
 
     def notify_file_changed(self, data):
         try:
@@ -3492,11 +3589,17 @@ class FileDiff(Gtk.Box, MeldDoc):
             bufdata.label = gfile.get_path()
             bufdata.gfile = gfile
             bufdata.savefile = None
+            bufdata.origin = bufdata.staged_file = None
+            self._forget_versions()
+            self.filelabel[pane].props.custom_label = None
             self.filelabel[pane].props.gfile = gfile
             # If there is such a file, then it's not what the user is seeing
             force_overwrite = True
 
-        if not force_overwrite and not bufdata.current_on_disk():
+        if bufdata.staged_file and not force_overwrite:
+            if not self._check_staging_area(pane):
+                return False
+        elif not force_overwrite and not bufdata.current_on_disk():
             primary = (
                 _("File %s has changed on disk since it was opened") %
                 bufdata.gfiletarget.get_parse_name())
@@ -3525,6 +3628,10 @@ class FileDiff(Gtk.Box, MeldDoc):
             msgarea.connect("response", on_file_changed_response)
             msgarea.show_all()
             return False
+
+        if bufdata.staged_file:
+            GLib.idle_add(self._stage, pane, priority=GLib.PRIORITY_HIGH)
+            return True
 
         if get_local_path(bufdata.gfiletarget):
             # Whoever wants to close this tab has to be done before we are
@@ -3565,7 +3672,7 @@ class FileDiff(Gtk.Box, MeldDoc):
         try:
             format = self.get_new_format(pane)
         except GLib.Error:
-            self._show_save_error(gfile, _(
+            self._show_save_error(gfile.get_parse_name(), _(
                 "File “{}” contains characters that can’t be encoded "
                 "using its current encoding “{}”."
             ).format(filename, self._get_format(pane).charset))
@@ -3589,12 +3696,83 @@ class FileDiff(Gtk.Box, MeldDoc):
                 secondary += "\n\n" + _(
                     "The file may be damaged. Its previous version is in the "
                     "trash.")
-            self._show_save_error(gfile, secondary)
+            self._show_save_error(gfile.get_parse_name(), secondary)
             return
         finally:
             buf.data.connect_monitor()
         buf.data.set_saved(format)
         self._finish_saving(pane)
+
+    def _check_staging_area(self, pane: int) -> bool:
+        """Ask before replacing what someone else has staged"""
+        staged_file = self.textbuffer[pane].data.staged_file
+        try:
+            if staged_file.is_current():
+                return True
+        except StagingError as err:
+            self._show_save_error(
+                staged_file.name, GLib.markup_escape_text(str(err)))
+            return False
+        response = misc.modal_dialog(
+            primary=_("The staging area has changed in the meantime"),
+            secondary=_(
+                "If you save your version of {name}, it replaces the one that "
+                "is there now.").format(
+                    name=GLib.markup_escape_text(staged_file.name)),
+            buttons=(
+                (_("_Cancel"), Gtk.ResponseType.CANCEL, None),
+                (_("_Save Anyway"), Gtk.ResponseType.OK,
+                 Gtk.STYLE_CLASS_DESTRUCTIVE_ACTION),
+            ),
+            parent=self, messagetype=Gtk.MessageType.QUESTION)
+        if response == Gtk.ResponseType.OK:
+            return True
+        self.state = ComparisonState.Normal
+        return False
+
+    def _stage(self, pane: int) -> None:
+        """Save a text into the staging area"""
+        data = self.textbuffer[pane].data
+        # The other pane may have been used for something else
+        versions = self.meta.get('versions')
+        try:
+            if versions:
+                charset, content, is_file = versions.get_content(pane)
+            else:
+                format = self.get_new_format(pane)
+                charset, content, is_file = (
+                    format.charset, format.content, False)
+            content = data.staged_file.save(content, is_file=is_file)
+        except (StagingError, GLib.Error) as err:
+            self._show_save_error(data.staged_file.name, GLib.markup_escape_text(
+                getattr(err, "message", None) or str(err)))
+            return
+        # From now on, this is also what we get when loading it again
+        data.disconnect_monitor()
+        try:
+            safewrite.save(data.gfile.get_path(), content)
+        except (OSError, safewrite.WriteError):
+            # It's just a temporary file
+            log.exception("Couldn't write the staged version")
+        finally:
+            data.connect_monitor()
+        buf = self.textbuffer[pane]
+        try:
+            format = TextFormat(
+                content, charset, self._get_format(pane).usual_newline)
+            is_same = format.has_text(buf.get_text(*buf.get_bounds(), False))
+        except GLib.Error:
+            is_same = False
+        if is_same:
+            data.set_saved(format)
+        if versions:
+            versions.on_staged()
+        update_lists(data.staged_file.path)
+        self._finish_saving(pane)
+        if not is_same and self.state != ComparisonState.Closing:
+            # Git has changed it, for example because of the attribute
+            # "ident". What we show has to be what's there.
+            self.replace_versions({pane: (data.gfile, None)}, keep_view=True)
 
     def _replaces_other_work(self, pane: int) -> bool:
         """Whether saving replaces something that isn't on the screen"""
@@ -3653,14 +3831,14 @@ class FileDiff(Gtk.Box, MeldDoc):
                 secondary = _("Couldn’t save file due to:\n%s") % (
                     GLib.markup_escape_text(str(err)))
 
-            self._show_save_error(gfile, secondary)
+            self._show_save_error(gfile.get_parse_name(), secondary)
             return
 
         buf.data.update_mtime()
         self._finish_saving(pane)
 
-    def _show_save_error(self, gfile: Gio.File, secondary: str) -> None:
-        filename = GLib.markup_escape_text(gfile.get_parse_name())
+    def _show_save_error(self, name: str, secondary: str) -> None:
+        filename = GLib.markup_escape_text(name)
         misc.error_dialog(
             primary=_("Could not save file %s.") % filename,
             secondary=secondary,
@@ -3810,7 +3988,7 @@ class FileDiff(Gtk.Box, MeldDoc):
 
     @with_focused_pane
     def action_save(self, pane, *args):
-        self.save_file(pane)
+        self.save_file(self._find_pane_to_save(pane))
 
     @with_focused_pane
     def action_save_as(self, pane, *args):
@@ -3833,6 +4011,7 @@ class FileDiff(Gtk.Box, MeldDoc):
         if not self.check_unsaved_changes():
             return
 
+        self._forget_versions()
         self.set_file(pane, file)
 
     def _get_focused_pane(self):

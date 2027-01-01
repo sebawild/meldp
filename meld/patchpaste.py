@@ -41,6 +41,7 @@ from meld.patchdialog import PatchInfo
 from meld.settings import get_settings
 from meld.textformat import TextFormat, convert
 from meld.ui.patchequation import PatchEquation
+from meld.ui.pictograms import Origin
 
 if TYPE_CHECKING:
     from meld.filediff import FileDiff
@@ -472,11 +473,12 @@ class PatchPaster:
                 old=target if self._is_reverse else base,
                 absent=[target] if change.patched is None else []),
         })
-        doc.replace_version(
-            target, self._gfile,
-            GtkSource.Encoding.get_from_charset(content.charset), keep_view)
+        encoding = GtkSource.Encoding.get_from_charset(content.charset)
+        doc.replace_versions({target: (self._gfile, encoding)}, keep_view)
         doc.filelabel[target].props.custom_label = label
         doc.textbuffer[target].data.label = label
+        doc.textbuffer[target].data.origin = (
+            Origin.Unpatched if self._is_reverse else Origin.Patched)
         # Opening another file shouldn't start in the temporary folder
         doc.file_open_button[target].props.file = gfile
 

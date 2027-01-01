@@ -16,11 +16,13 @@
 
 import os
 import textwrap
+from typing import Optional, Sequence, Tuple
 
 from gi.repository import Gio, GObject, Gtk, Pango
 
 from meld.conf import _
 from meld.settings import get_meld_settings, settings
+from meld.vc._vc import Vc
 
 
 @Gtk.Template(resource_path='/org/gnome/meld/ui/commit-dialog.ui')
@@ -35,29 +37,47 @@ class CommitDialog(Gtk.Dialog):
     scrolledwindow1 = Gtk.Template.Child()
     previousentry = Gtk.Template.Child()
 
-    def __init__(self, parent):
+    def __init__(
+        self, parent: Gtk.Widget, root: str, *, vc: Optional[Vc] = None,
+        selected: Optional[Sequence[str]] = None,
+        staged: Sequence[Tuple[str, str]] = (), prefer_staged: bool = True,
+    ):
+        """
+        :param root: The top folder of the repository
+        :param selected: The files that the user has selected. If there are
+            none, then it's just about what's staged.
+        :param staged: The kind of change and the name of each staged file
+        :param prefer_staged: What to choose if there are both
+        """
         super().__init__()
 
         self.set_transient_for(parent.get_toplevel())
-        selected = parent._get_selected_files()
+        #: Whether it's about what's staged, and not about complete files
+        self.only_staged = bool(staged) and prefer_staged
 
-        try:
-            to_commit = parent.vc.get_files_to_commit(selected)
-            topdir = parent.vc.root
-            if to_commit:
-                to_commit = ["\t" + s for s in to_commit]
-            else:
-                to_commit = ["\t" + _("No files will be committed")]
-        except NotImplementedError:
-            topdir = os.path.dirname(os.path.commonprefix(selected))
-            to_commit = ["\t" + s[len(topdir) + 1:] for s in selected]
-        self.changedfiles.set_text("(in %s)\n%s" %
-                                   (topdir, "\n".join(to_commit)))
+        if selected is None:
+            lists = []
+        else:
+            try:
+                lists = [(root, vc.get_files_to_commit(selected))]
+            except NotImplementedError:
+                topdir = os.path.dirname(os.path.commonprefix(selected))
+                lists = [
+                    (topdir, [s[len(topdir) + 1:] for s in selected])]
+        if staged:
+            kinds = {"A": _("new"), "D": _("deleted")}
+            lists.insert(0, (root, [
+                f"{name} ({kinds[kind]})" if kind in kinds else name
+                for kind, name in staged]))
+        if len(lists) > 1:
+            self._add_choice(lists)
+        else:
+            self._show_files(*lists[0])
 
         font = get_meld_settings().font
 
         self.textview.modify_font(font)
-        commit_prefill = parent.vc.get_commit_message_prefill()
+        commit_prefill = vc and vc.get_commit_message_prefill()
         if commit_prefill:
             buf = self.textview.get_buffer()
             buf.set_text(commit_prefill)
@@ -78,6 +98,39 @@ class CommitDialog(Gtk.Dialog):
         settings.bind('vc-break-commit-message', self,
                       'break-commit-message', Gio.SettingsBindFlags.DEFAULT)
         self.show_all()
+
+    def _add_choice(self, lists: Sequence[Tuple[str, Sequence[str]]]) -> None:
+        """Let the user decide between what's staged and complete files"""
+        box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=3, margin_start=12)
+        group = None
+        for is_staged, label in (
+            (True, _("What’s _staged, and nothing else")),
+            (False, _("Everything that’s new in the selected _files")),
+        ):
+            button = Gtk.RadioButton(
+                label=label, use_underline=True, group=group)
+            group = group or button
+
+            def on_toggled(
+                button: Gtk.RadioButton, is_staged: bool = is_staged,
+            ) -> None:
+                if button.get_active():
+                    self.only_staged = is_staged
+                    self._show_files(*lists[0 if is_staged else 1])
+            button.connect("toggled", on_toggled)
+            box.add(button)
+            if is_staged == self.only_staged:
+                button.set_active(True)
+                on_toggled(button)
+        content = self.get_content_area()
+        content.pack_start(box, False, False, 6)
+        content.reorder_child(box, 0)
+
+    def _show_files(self, folder: str, names: Sequence[str]) -> None:
+        names = names or [_("No files will be committed")]
+        self.changedfiles.set_text(
+            "\n".join([f"(in {folder})", *(f"\t{name}" for name in names)]))
 
     def run(self):
         self.previousentry.set_active(-1)

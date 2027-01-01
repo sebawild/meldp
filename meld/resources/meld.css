@@ -108,6 +108,13 @@ meld-find-bar {
     font-size: 120%;
 }
 
+/* What the next commit gets, rather than a file */
+.meld-actionbar.staged > revealer > box {
+    background-image: none;
+    background-color: alpha(#26a269, 0.22);
+    box-shadow: inset 0 3px 0 0 #26a269;
+}
+
 /* The two directions of a patch */
 .patch-equation {
     padding: 12px;

@@ -371,6 +371,13 @@
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
+                <property name="action-name">view.stage-changes</property>
+                <property name="title" translatable="yes" context="shortcut window">Show what isn’t staged yet</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
                 <property name="action-name">view.file-pull-left</property>
                 <property name="title" translatable="yes" context="shortcut window">Pull change from left</property>
               </object>
@@ -501,6 +508,13 @@
             <property name="visible">True</property>
             <property name="view">file</property>
             <property name="title" translatable="yes" context="shortcut window">Version control comparison</property>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.stage-changes</property>
+                <property name="title" translatable="yes" context="shortcut window">Stage changes</property>
+              </object>
+            </child>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>

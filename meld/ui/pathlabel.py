@@ -24,6 +24,7 @@ from meld.iohelpers import (
     format_home_relative_path,
     format_parent_relative_path,
 )
+from meld.ui.pictograms import Origin, OriginIcon
 
 log = logging.getLogger(__name__)
 
@@ -135,6 +136,7 @@ class PathLabel(Gtk.MenuButton):
         self._parent_gfile = None
         self._path_label = None
         self._icon_name = None
+        self._origin: Optional[Origin] = None
 
         self.bind_property(
             'path_label', self, 'label',
@@ -169,13 +171,29 @@ class PathLabel(Gtk.MenuButton):
         # prop changes, so we need this notify callback.
         self.connect('notify::label', self.label_changed_cb)
 
+    def set_origin(self, origin: Optional[Origin]) -> None:
+        """Show what the text below this label is"""
+        if origin is self._origin:
+            return
+        self._origin = origin
+        icon = OriginIcon(origin) if origin else None
+        if icon:
+            icon.set_margin_end(5)
+        self.set_image(icon)
+        self.props.always_show_image = bool(origin)
+        self.set_tooltip_text(origin.description if origin else None)
+        self.label_changed_cb()
+
     def label_changed_cb(self, *args):
         # Our label needs ellipsization to avoid forcing minimum window
         # sizes for long filenames. This child iteration hack is
         # required as GtkButton has no label access.
-        for child in self.get_children():
-            if isinstance(child, Gtk.Label):
-                child.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        def adapt(widget: Gtk.Widget) -> None:
+            if isinstance(widget, Gtk.Label):
+                widget.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+            if isinstance(widget, Gtk.Container):
+                widget.foreach(adapt)
+        self.foreach(adapt)
 
     def get_display_label(self, binding, from_value) -> str:
         if self.custom_label:

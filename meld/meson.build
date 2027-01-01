@@ -15,6 +15,7 @@ folders = {
     'externalhelpers.py',
     'filediff.py',
     'filters.py',
+    'gitversions.py',
     'gutterrendererchunk.py',
     'imagediff.py',
     'iohelpers.py',
@@ -80,6 +81,7 @@ folders = {
     'ui/notebook.py',
     'ui/notebooklabel.py',
     'ui/patchequation.py',
+    'ui/pictograms.py',
     'ui/pathlabel.py',
     'ui/recentselector.py',
     'ui/statusbar.py',
@@ -97,6 +99,7 @@ folders = {
     'vc/darcs.py',
     'vc/git.py',
     'vc/mercurial.py',
+    'vc/staging.py',
     'vc/svn.py',
   ],
 }
