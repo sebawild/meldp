@@ -49,6 +49,21 @@
       </item>
     </section>
     <section>
+      <attribute name="id">split-section</attribute>
+      <item>
+        <attribute name="label" translatable="yes">_Split Change</attribute>
+        <attribute name="action">view.split-change</attribute>
+      </item>
+      <item>
+        <attribute name="label" translatable="yes">Split Change into _Words</attribute>
+        <attribute name="action">view.split-change-into-words</attribute>
+      </item>
+      <item>
+        <attribute name="label" translatable="yes">_Join Change Again</attribute>
+        <attribute name="action">view.join-change</attribute>
+      </item>
+    </section>
+    <section>
       <attribute name="id">file-section</attribute>
       <item>
         <attribute name="label" translatable="yes">Open Containing Folder</attribute>

@@ -20,7 +20,15 @@ import logging
 import math
 import os
 from enum import Enum
-from typing import List, Optional, Tuple, Type
+from typing import (
+    Callable,
+    List,
+    NamedTuple,
+    Optional,
+    Sequence,
+    Tuple,
+    Type,
+)
 
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, GtkSource
 
@@ -41,10 +49,12 @@ from meld.iohelpers import find_shared_parent_path, prompt_save_filename
 from meld.matchers.diffutil import Differ, merged_chunk_order
 from meld.matchers.helpers import CachedSequenceMatcher
 from meld.matchers.merge import Merger
+from meld.matchers.myers import DiffChunk
 from meld.meldbuffer import (
     BufferDeletionAction,
     BufferInsertionAction,
     BufferLines,
+    MeldBuffer,
     MeldBufferState,
     get_local_path,
 )
@@ -54,6 +64,14 @@ from meld.misc import user_critical, with_focused_pane
 from meld.patch.creator import Creation, create_file_patch
 from meld.patchdialog import PatchDialog, PatchInfo, Scope
 from meld.recent import RecentType
+from meld.refine import (
+    MAX_TEXT,
+    Piece,
+    find_line_cut,
+    map_line,
+    map_lines,
+    map_words,
+)
 from meld.settings import bind_settings, get_meld_settings
 from meld.sourceview import (
     LanguageManager,
@@ -61,6 +79,7 @@ from meld.sourceview import (
     TextviewLineAnimationType,
     get_custom_encoding_candidates,
 )
+from meld.splitting import ChangeSplitter, get_lines, make_chunk
 from meld.textformat import TextFormat
 from meld.ui.findbar import FindBar
 from meld.ui.util import (
@@ -106,6 +125,55 @@ PANE_LEFT, PANE_RIGHT = -1, +1
 LOAD_PROGRESS_MARK = "meld-load-progress"
 #: Line length at which we'll cancel loads because of potential hangs
 LINE_LENGTH_LIMIT = 16 * 1024
+
+class CurrentPiece(NamedTuple):
+    """A part of a change, or several ones, that is next to be copied"""
+
+    piece: Piece
+    #: Whether this is what the user has selected, rather than a word
+    is_selection: bool = False
+    #: The lines, if it's about complete lines
+    lines: Optional[Piece] = None
+
+
+def adapt_last_newline(
+    source: MeldBuffer, target: MeldBuffer, chunk: DiffChunk, text: str,
+) -> str:
+    """Only the last line of a text has no line break, so add or remove it
+
+    :param text: The text of some lines of `source`, which is going to replace
+        lines in `target`
+    """
+    is_last = chunk.end_b >= target.get_line_count()
+    if chunk.start_a == chunk.end_a or (
+            is_last == (chunk.end_a >= source.get_line_count())):
+        return text
+    if not is_last:
+        return text + target.get_newline(source.get_newline())
+    end = source.get_iter_at_line(chunk.end_a - 1)
+    if not end.ends_line():
+        end.forward_to_line_end()
+    start = source.get_iter_at_line(chunk.start_a)
+    return source.get_text(start, end, False)
+
+
+class Pin(NamedTuple):
+    """What's the current change, if the place of the cursor can't tell
+
+    That's the case for small changes, as several of them may have nothing but
+    a line number on one side, and it's the same one.
+    """
+
+    pane: int
+    pos: int
+    #: An item of Differ.all_changes(), or None if the cursor is right between
+    #: the last change and the next one
+    chunks: Optional[Tuple]
+    next_chunks: Optional[Tuple] = None
+    #: The same for words
+    word: Optional[Piece] = None
+    next_word: Optional[Piece] = None
+
 
 class CursorDetails:
     __slots__ = (
@@ -296,6 +364,17 @@ class FileDiff(Gtk.Box, MeldDoc):
         self._sync_vscroll_lock = False
         self._sync_hscroll_lock = False
         self.linediffer = self.differ()
+        self.linediffer.splitter = self._split_chunks
+        self._pin: Optional[Pin] = None
+        self._current: Optional[CurrentPiece] = None
+        #: The lines that have a frame; also for a part that's complete lines
+        self._marked_lines: Optional[Piece] = None
+        #: Whether it's marked at the wrong place, because the text has changed
+        self._has_old_marks = False
+        self._is_text_changing = False
+        #: What was selected most recently in the left and in the right text.
+        #: GTK only allows one selection at a time.
+        self._last_selection: List[Optional[Tuple[int, int]]] = [None, None]
         #: The three files of an automatic merge, unless nothing is merged yet
         self._merged_versions: Optional[List[TextFormat]] = None
         #: Its conflicts, each with marks for the start and the end
@@ -310,6 +389,8 @@ class FileDiff(Gtk.Box, MeldDoc):
             return self.textbuffer[pane].get_iter_at_mark(mark).get_line()
 
         self.syncpoints = Syncpoints(num_panes, get_mark_line)
+        self.splits = ChangeSplitter(
+            self.textbuffer, self.undosequence, self.syncpoints.valid_points)
         self.in_nested_textview_gutter_expose = False
         self._cached_match = CachedSequenceMatcher(self.scheduler)
         self.connect("notify::mark-whole-words", self._mark_words_again)
@@ -341,6 +422,9 @@ class FileDiff(Gtk.Box, MeldDoc):
 
         # Manually handle GAction additions
         actions = (
+            ('split-change', self.action_split_change),
+            ('split-change-into-words', self.action_split_change_into_words),
+            ('join-change', self.action_join_change),
             ('add-sync-point', self.add_sync_point),
             ('remove-sync-point', self.remove_sync_point),
             ('clear-sync-point', self.clear_sync_points),
@@ -644,7 +728,9 @@ class FileDiff(Gtk.Box, MeldDoc):
                 "delete-range", self.after_text_delete_range)
             id4 = buf.connect(
                 "notify::cursor-position", self.on_cursor_position_changed)
-            buf.handlers = id0, id1, id2, id3, id4
+            id5 = buf.connect(
+                "notify::has-selection", self._on_selection_changed)
+            buf.handlers = id0, id1, id2, id3, id4, id5
 
         if self.comparison_mode == FileComparisonMode.AutoMerge:
             self.textview[0].set_editable(0)
@@ -666,23 +752,25 @@ class FileDiff(Gtk.Box, MeldDoc):
         # happen when we e.g., copy a chunk between panes.
         if not self.focus_pane or self.focus_pane.get_buffer() != buf:
             return
+        if self._is_text_changing:
+            # The comparison doesn't match the text right now. This is going to
+            # be called again when it does.
+            return
 
         pane = self.textbuffer.index(buf)
         pos = buf.props.cursor_position
         if pane == self.cursor.pane and pos == self.cursor.pos and not force:
             return
         self.cursor.pane, self.cursor.pos = pane, pos
+        if self._pin and (self._pin.pane, self._pin.pos) != (pane, pos):
+            self._pin = None
+            force = True
 
         cursor_it = buf.get_iter_at_offset(pos)
         line = cursor_it.get_line()
 
         if line != self.cursor.line or force:
-            chunk, prev, next_ = self.linediffer.locate_chunk(pane, line)
-            if chunk is None and line == buf.get_line_count() - 1:
-                # If there's something missing after the last line, then this
-                # is as close as the cursor can get
-                chunk, prev, next_ = self.linediffer.locate_chunk(
-                    pane, line + 1)
+            chunk, prev, next_ = self._locate_current_chunk(pane, line)
             if chunk != self.cursor.chunk or force:
                 self.cursor.chunk = chunk
                 self.on_current_diff_changed()
@@ -707,6 +795,407 @@ class FileDiff(Gtk.Box, MeldDoc):
             self.cursor.next_conflict = next_conflict
 
         self.cursor.line = line
+        self._update_current_piece()
+
+    def _locate_current_chunk(self, pane: int, line: int) -> Tuple[
+            Optional[int], Optional[int], Optional[int]]:
+        """Get the index of the current, the previous and the next change"""
+        if self._pin:
+            last = self.linediffer.diff_count() - 1
+            index = self.linediffer.find_index(self._pin.chunks)
+            if index is not None:
+                return (
+                    index, index - 1 if index else None,
+                    index + 1 if index < last else None)
+            next_ = self.linediffer.find_index(self._pin.next_chunks)
+            if not self._pin.chunks and (
+                    next_ is not None or not self._pin.next_chunks):
+                prev = last if next_ is None else next_ - 1
+                return None, prev if prev >= 0 else None, next_
+            self._pin = None
+
+        chunk, prev, next_ = self.linediffer.locate_chunk(pane, line)
+        if chunk is None and (
+                line == self.textbuffer[pane].get_line_count() - 1):
+            # If there's something missing after the last line, then this is as
+            # close as the cursor can get
+            chunk, prev, next_ = self.linediffer.locate_chunk(pane, line + 1)
+        return chunk, prev, next_
+
+    # Parts of changes. That's only for comparisons of two files: in a merge,
+    # every conflict has to remain in one piece.
+
+    def _split_chunks(self, chunks: Sequence[DiffChunk]) -> Sequence[DiffChunk]:
+        return self.splits.split_chunks(chunks)
+
+    def _get_raw_chunk(self, pane: int = 1) -> Optional[DiffChunk]:
+        """Get the current change, the way that the comparison has it"""
+        if self.num_panes != 2 or self.cursor.chunk is None:
+            return None
+        return self.linediffer.get_chunk(self.cursor.chunk, pane)
+
+    def _get_current_words(self) -> Optional[Tuple[
+            List[Piece], Optional[int], Optional[int], Optional[int]]]:
+        """Get all words, and the current, previous and next one
+
+        Gives nothing if the current change isn't split into words.
+        """
+        chunk = self._get_raw_chunk()
+        if chunk is None or not self.splits.has_words(chunk):
+            return None
+        words = self.splits.get_words(chunk)
+        pane, pos = self.cursor.pane, self.cursor.pos
+        if self._pin and self._pin.word in words:
+            current = words.index(self._pin.word)
+        elif self._pin and self._pin.next_word:
+            current = None
+            if self._pin.next_word in words:
+                next_ = words.index(self._pin.next_word)
+                return words, None, next_ - 1 if next_ else None, next_
+        else:
+            touched = [
+                i for i, word in enumerate(words)
+                if word.get_range(pane)[0] <= pos <= word.get_range(pane)[1]]
+            starting = [
+                i for i in touched if words[i].get_range(pane)[0] == pos]
+            current = next(iter(starting or touched), None)
+        if current is not None:
+            return (
+                words, current, current - 1 if current else None,
+                current + 1 if current + 1 < len(words) else None)
+        before = [
+            i for i, word in enumerate(words) if word.get_range(pane)[1] < pos]
+        after = [
+            i for i, word in enumerate(words) if word.get_range(pane)[0] > pos]
+        return (
+            words, None, before[-1] if before else None,
+            after[0] if after else None)
+
+    def _on_selection_changed(self, buf: Gtk.TextBuffer, *args) -> None:
+        if not self._is_text_changing and (
+                self.focus_pane and self.focus_pane.get_buffer() == buf):
+            self._update_current_piece()
+
+    def _update_current_piece(self) -> None:
+        """Find out which part of a change would be copied, and mark it"""
+        current = None
+        can_go_on = [False, False]
+        if self.num_panes == 2 and self.cursor.pane in (0, 1):
+            current = self._get_selected_piece()
+            words = self._get_current_words()
+            if words:
+                if not current and words[1] is not None:
+                    current = CurrentPiece(words[0][words[1]])
+                can_go_on = [i is not None for i in words[2:]]
+        self.set_action_enabled(
+            "previous-change", self.cursor.prev is not None or can_go_on[0])
+        self.set_action_enabled(
+            "next-change", self.cursor.next is not None or can_go_on[1])
+        lines = current.lines if current else None
+        if not current and self.num_panes == 2 and (
+                self.cursor.chunk is not None
+                and self.linediffer.is_part(self.cursor.chunk)
+                and not self.splits.has_words(self._get_raw_chunk())):
+            lines = get_lines(self._get_raw_chunk())
+        if (current, lines) == (self._current, self._marked_lines) and (
+                not self._has_old_marks):
+            return
+        has_changed = current != self._current
+        self._current, self._marked_lines = current, lines
+        self._has_old_marks = False
+        for pane, view in enumerate(self.textview[:2]):
+            view.mark_piece(
+                current.piece.get_range(pane) if current else None,
+                lines.get_range(pane) if lines else None)
+        if has_changed:
+            self.on_current_diff_changed()
+
+    def _get_selected_piece(self) -> Optional[CurrentPiece]:
+        """Get the selected text with its counterpart on the other side
+
+        Gives nothing if there's nothing selected, or no difference.
+        """
+        pane = self.cursor.pane
+        buf = self.textbuffer[pane]
+        bounds = buf.get_selection_bounds()
+        if not bounds:
+            self._last_selection[pane] = None
+        if not bounds or self.findbar.found == (
+                buf, bounds[0].get_offset(), bounds[1].get_offset()):
+            # Something that was found is selected, too, but that isn't meant
+            # for copying
+            return None
+
+        def make_piece(ours: Sequence[int], theirs: Sequence[int]) -> Piece:
+            return Piece(*ours, *theirs) if pane == 0 else Piece(*theirs, *ours)
+
+        start, end = bounds
+        offsets = start.get_offset(), end.get_offset()
+        first, last = start.get_line(), end.get_line()
+        is_lines = start.starts_line() and (
+            end.starts_line() or end.ends_line())
+        if not (is_lines and end.starts_line() and last > first):
+            last += 1
+        # What's in between belongs to it anyway
+        regions = [
+            self._get_changed_lines(pane, line) for line in (first, last - 1)]
+
+        whole = self.splits.get_offsets(Piece(
+            regions[0].start_a, regions[1].end_a,
+            regions[0].start_b, regions[1].end_b))
+        self._last_selection[pane] = offsets
+        other_offsets = self._last_selection[1 - pane]
+        if other_offsets:
+            # With a selection on both sides, there's nothing to find out. But
+            # don't take one that has been forgotten somewhere else.
+            limits = whole.get_range(1 - pane)
+            if limits[0] <= other_offsets[0] and other_offsets[1] <= limits[1]:
+                return self._check_piece(CurrentPiece(
+                    make_piece(offsets, other_offsets), True))
+
+        if is_lines:
+            lines = make_piece((first, last), self._map_range(
+                pane, regions, (first, last), self._map_lines)[1])
+            return self._check_piece(CurrentPiece(
+                self.splits.get_offsets(lines), True, lines))
+
+        regions = [self.splits.get_offsets(region) for region in regions]
+        if any(len(self.splits.get_text(i, region)) > MAX_TEXT // 2
+               for i in range(2) for region in regions):
+            return None
+        return self._check_piece(CurrentPiece(make_piece(*self._map_range(
+            pane, regions, offsets, self._map_words)), True))
+
+    def _get_changed_lines(self, pane: int, line: int) -> Piece:
+        """Get the change that has a line, or else just the line"""
+        shift = 0
+        for chunk in self.linediffer.diffs[0]:
+            lines = get_lines(chunk)
+            start, end = lines.get_range(pane)
+            if line < start:
+                break
+            if line < end:
+                return lines
+            shift = lines.get_range(1 - pane)[1] - end
+        shifts = (0, shift) if pane == 0 else (shift, 0)
+        return Piece(line, line + 1, line, line + 1).shift(*shifts)
+
+    @staticmethod
+    def _map_range(
+        pane: int, regions: Sequence[Piece], selected: Tuple[int, int],
+        map_function: Callable[[int, Piece, int, int], Piece],
+    ) -> Tuple[Sequence[int], Sequence[int]]:
+        """Get what's selected in both texts
+
+        :param regions: The changes where the selection starts, and where it
+            ends. That can be the same one.
+        """
+        parts = [selected, selected]
+        if regions[0] != regions[1]:
+            parts = [
+                (selected[0], regions[0].get_range(pane)[1]),
+                (regions[1].get_range(pane)[0], selected[1])]
+        first, last = (
+            region if part == region.get_range(pane)
+            else map_function(pane, region, *part)
+            for region, part in zip(regions, parts))
+        ours, theirs = (
+            (first.get_range(i)[0], last.get_range(i)[1])
+            for i in (pane, 1 - pane))
+        return ours, theirs
+
+    def _map_lines(
+        self, pane: int, region: Piece, start: int, end: int,
+    ) -> Piece:
+        texts = [
+            self.buffer_texts[i][slice(*region.get_range(i))]
+            for i in (pane, 1 - pane)]
+        shift, other_shift = (region.get_range(i)[0] for i in (pane, 1 - pane))
+        theirs = [
+            line + other_shift
+            for line in map_lines(*texts, start - shift, end - shift)]
+        return Piece(start, end, *theirs) if pane == 0 else (
+            Piece(*theirs, start, end))
+
+    def _map_words(
+        self, pane: int, region: Piece, start: int, end: int,
+    ) -> Piece:
+        texts = [self.splits.get_text(i, region) for i in (pane, 1 - pane)]
+        shift, other_shift = (region.get_range(i)[0] for i in (pane, 1 - pane))
+        piece = map_words(*texts, start - shift, end - shift).shift(
+            shift, other_shift)
+        return piece if pane == 0 else Piece(*piece[2:], *piece[:2])
+
+    def _check_piece(self, current: CurrentPiece) -> Optional[CurrentPiece]:
+        """Give nothing if the text is the same on both sides"""
+        texts = [
+            self.splits.get_text(pane, current.piece).rstrip("\r\n")
+            if current.lines else self.splits.get_text(pane, current.piece)
+            for pane in range(2)]
+        if texts[0] == texts[1] and not (
+                current.lines and current.piece.is_one_sided):
+            return None
+        return current
+
+    def _go_to_word(self, word: Piece) -> None:
+        """Make this the current word, and show it on both sides"""
+        pane = self.cursor.pane
+        buf = self.textbuffer[pane]
+        pos = word.get_range(pane)[0]
+        chunks = self.linediffer.get_merged_chunk(self.cursor.chunk)
+        self._pin = Pin(pane, pos, chunks, word=word)
+        buf.place_cursor(buf.get_iter_at_offset(pos))
+        for i, view in enumerate(self.textview[:2]):
+            view.scroll_to_iter(view.get_buffer().get_iter_at_offset(
+                word.get_range(i)[0]), 0.1, False, 0, 0)
+        self.on_cursor_position_changed(buf, None, True)
+
+    def _can_split(self) -> bool:
+        if self._get_raw_chunk() is None:
+            self.error_bell()
+            return False
+        return True
+
+    def action_split_change(self, *args) -> None:
+        """Split the current change, and go to the first part
+
+        If the cursor is further down in the change, it's split right there.
+        """
+        if not self._can_split():
+            return
+        chunk = self._get_raw_chunk()
+        words = self._get_current_words()
+        if words:
+            if words[1] is None or not self.splits.cut_words(
+                    words[0][words[1]]):
+                self.error_bell()
+                return
+            word = words[0][words[1]]
+            self._go_to_word(next(
+                part for part in self.splits.get_words(chunk)
+                if part[0] == word[0] and part[2] == word[2]))
+            return
+
+        if not self._split_lines(chunk) and not self._split_into_words(chunk):
+            self.error_bell()
+
+    def action_split_change_into_words(self, *args) -> None:
+        """Split the current change into words, and go to the first one"""
+        if not self._can_split():
+            return
+        chunk = self._get_raw_chunk()
+        if self.splits.has_words(chunk) or not (
+                self._split_into_words(chunk)
+                # There are no words to compare, but fewer lines are possible
+                or chunk.tag != "replace" and self._split_lines(chunk)):
+            self.error_bell()
+
+    def _split_lines(self, chunk: DiffChunk) -> bool:
+        """Split the current change between two lines"""
+        lines = get_lines(chunk)
+        texts = [
+            self.buffer_texts[pane][slice(*lines.get_range(pane))]
+            for pane in range(2)]
+        pane = self.cursor.pane
+        index = self.cursor.chunk
+        line = self.cursor.line - lines.get_range(pane)[0]
+        if 0 < line < len(texts[pane]):
+            other = map_line(texts[pane], texts[1 - pane], line)
+            cut = (line, other) if pane == 0 else (other, line)
+            index += 1
+        else:
+            cut = find_line_cut(*texts)
+        if not cut:
+            return False
+        self.splits.cut_lines(lines.start_a + cut[0], lines.start_b + cut[1])
+        self.linediffer.update_splits(self.buffer_filtered)
+        self.go_to_chunk(index, pane)
+        return True
+
+    def _split_into_words(self, chunk: DiffChunk) -> bool:
+        if not self.splits.split_into_words(chunk):
+            return False
+        words, current, _prev, next_ = self._get_current_words()
+        if current is None:
+            current = next_ or 0
+        self._go_to_word(words[current])
+        return True
+
+    def action_join_change(self, *args) -> None:
+        """Undo splitting: put words into lines, and lines into the change"""
+        if not self._can_split():
+            return
+        chunk = self._get_raw_chunk()
+        whole = next(
+            c for c in self.linediffer.diffs[0]
+            if c.start_a <= chunk.start_a and chunk.end_a <= c.end_a
+            and c.start_b <= chunk.start_b and chunk.end_b <= c.end_b)
+        pane = self.cursor.pane
+        if not self.splits.join(chunk, whole):
+            self.error_bell()
+            return
+        self._pin = None
+        self.linediffer.update_splits(self.buffer_filtered)
+        index = next(
+            i for i, (c, _none) in enumerate(self.linediffer.all_changes())
+            if c.start_a <= chunk.start_a and chunk.end_a <= c.end_a
+            and c.start_b <= chunk.start_b and chunk.end_b <= c.end_b)
+        self.go_to_chunk(index, pane)
+
+    def push_current(self, src: int, dst: int) -> None:
+        """Copy the current change, or just the part of it that is marked"""
+        if not self._current:
+            self.replace_chunk(src, dst, self.get_action_chunk(src, dst))
+            return
+        current = self._current
+        pane = self.cursor.pane
+        if current.is_selection:
+            # What comes next depends on the cursor, and not on what's left of
+            # the selection
+            buf = self.textbuffer[pane]
+            buf.place_cursor(
+                buf.get_iter_at_offset(current.piece.get_range(pane)[0]))
+        if current.lines:
+            self.replace_chunk(src, dst, make_chunk(
+                *current.lines.get_range(src), *current.lines.get_range(dst)))
+        else:
+            self.replace_words(
+                src, dst, current.piece, is_selection=current.is_selection)
+
+    def _stay_between_changes(
+        self, src: int, src_end: int, dst: int, dst_end: int,
+    ) -> None:
+        """Don't make another part the current one just because it's here
+
+        :param src_end: Right after the text that has been copied
+        :param dst_end: Right after the copy
+        """
+        if self.num_panes != 2 or self.cursor.pane is None:
+            return
+        pane = self.cursor.pane
+        buf = self.textbuffer[pane]
+        ends = (src_end, dst_end) if src == 0 else (dst_end, src_end)
+        next_ = word = None
+        for chunks in self.linediffer.all_changes():
+            piece = self.splits.get_offsets(get_lines(chunks[0]))
+            if piece.end_a < ends[0] or piece.end_b < ends[1] or (
+                    (piece.end_a, piece.end_b) == ends):
+                continue
+            if self.splits.has_words(chunks[0]):
+                word = next((
+                    word for word in self.splits.get_words(chunks[0])
+                    if word.start_a >= ends[0] and word.start_b >= ends[1]),
+                    None)
+                if not word:
+                    continue
+            next_ = chunks
+            break
+        pos = buf.props.cursor_position
+        if word:
+            self._pin = Pin(pane, pos, next_, next_word=word)
+        else:
+            self._pin = Pin(pane, pos, None, next_)
+        self.on_cursor_position_changed(buf, None, True)
 
     def on_current_diff_changed(self, *args):
         try:
@@ -792,6 +1281,22 @@ class FileDiff(Gtk.Box, MeldDoc):
                 push_left = pane0_editable
                 push_right = pane1_editable
 
+        if pane != -1 and self.num_panes == 2:
+            if self._current:
+                piece = self._current.piece
+                push_left, push_right = (
+                    view.get_editable() for view in self.textview[:2])
+                pull_left = pane == 1 and push_right
+                pull_right = pane == 0 and push_left
+                start, end = piece.get_range(pane)
+                delete = start < end and self.textview[pane].get_editable()
+                copy_left = copy_right = False
+            elif chunk_id is not None and self.splits.is_active and (
+                    self.splits.has_words(self._get_raw_chunk())):
+                # It's split into words, but the cursor isn't at any of them
+                push_left, push_right, pull_left, pull_right, delete, \
+                    copy_left, copy_right = (False,) * 7
+
         self.set_action_enabled('file-push-left', push_left)
         self.set_action_enabled('file-push-right', push_right)
         self.set_action_enabled('file-pull-left', pull_left)
@@ -843,6 +1348,11 @@ class FileDiff(Gtk.Box, MeldDoc):
         buf = self.textbuffer[pane]
         if self.cursor.line != chunk[1]:
             buf.place_cursor(buf.get_iter_at_line(chunk[1]))
+        if self.num_panes == 2:
+            self._pin = Pin(
+                pane, buf.props.cursor_position,
+                self.linediffer.get_merged_chunk(target))
+            self.on_cursor_position_changed(buf, None, True)
 
         # Scroll all panes to the given chunk, and then ensure that the newly
         # placed cursor is definitely on-screen.
@@ -880,6 +1390,12 @@ class FileDiff(Gtk.Box, MeldDoc):
         # use_viewport: seek next and previous diffes based on where
         # the user is currently scrolling at.
         scroll_down = direction == Gdk.ScrollDirection.DOWN
+        if not use_viewport:
+            words = self._get_current_words()
+            word = words and words[3 if scroll_down else 2]
+            if word is not None:
+                self._go_to_word(words[0][word])
+                return
         target = self.cursor.next if scroll_down else self.cursor.prev
 
         if use_viewport:
@@ -899,6 +1415,9 @@ class FileDiff(Gtk.Box, MeldDoc):
                 target = next_ if scroll_down else prev
 
         self.go_to_chunk(target, centered=centered)
+        words = self._get_current_words()
+        if words and words[0] and target == self.cursor.chunk:
+            self._go_to_word(words[0][0 if scroll_down else -1])
 
     def action_previous_change(self, *args):
         self.next_diff(Gdk.ScrollDirection.UP)
@@ -968,22 +1487,22 @@ class FileDiff(Gtk.Box, MeldDoc):
             src, dst = 1, 0
         else:
             src, dst = self.get_action_panes(PANE_LEFT)
-        self.replace_chunk(src, dst, self.get_action_chunk(src, dst))
+        self.push_current(src, dst)
 
     def action_push_change_right(self, *args):
         if self.num_panes == 2:
             src, dst = 0, 1
         else:
             src, dst = self.get_action_panes(PANE_RIGHT)
-        self.replace_chunk(src, dst, self.get_action_chunk(src, dst))
+        self.push_current(src, dst)
 
     def action_pull_change_left(self, *args):
         src, dst = self.get_action_panes(PANE_LEFT, reverse=True)
-        self.replace_chunk(src, dst, self.get_action_chunk(src, dst))
+        self.push_current(src, dst)
 
     def action_pull_change_right(self, *args):
         src, dst = self.get_action_panes(PANE_RIGHT, reverse=True)
-        self.replace_chunk(src, dst, self.get_action_chunk(src, dst))
+        self.push_current(src, dst)
 
     def action_copy_change_left_up(self, *args):
         src, dst = self.get_action_panes(PANE_LEFT)
@@ -1048,6 +1567,12 @@ class FileDiff(Gtk.Box, MeldDoc):
 
     @with_focused_pane
     def action_delete_change(self, pane, *args):
+        if self._current and pane == self.cursor.pane:
+            buf = self.textbuffer[pane]
+            start, end = self._current.piece.get_range(pane)
+            self._remember_positions()
+            buf.delete(buf.get_iter_at_offset(start), buf.get_iter_at_offset(end))
+            return
         if self.cursor.chunk is None:
             return
 
@@ -1213,18 +1738,17 @@ class FileDiff(Gtk.Box, MeldDoc):
         self._set_external_action_sensitivity()
 
     def _after_text_modified(self, buf, startline, sizechange):
+        self._is_text_changing = False
+        self._has_old_marks = True
         if self.num_panes > 1:
             pane = self.textbuffer.index(buf)
-            if not self.linediffer.syncpoints:
-                self.linediffer.change_sequence(pane, startline, sizechange,
-                                                self.buffer_filtered)
+            self.linediffer.change_sequence(
+                pane, startline, sizechange, self.buffer_filtered)
+            self._last_selection = [None, None]
             # TODO: We should have a diff-changed signal for the
             # current buffer instead of passing everything through
             # cursor change logic.
-            focused_pane = self._get_focused_pane()
-            if focused_pane != -1:
-                self.on_cursor_position_changed(self.textbuffer[focused_pane],
-                                                None, True)
+            self._update_current_change()
             if (
                 self.msgarea_mgr[1].get_msg_id() == FileDiff.MSG_CONFLICTS
                 and len(self._find_open_conflicts()) != self._num_open_conflicts
@@ -1387,19 +1911,45 @@ class FileDiff(Gtk.Box, MeldDoc):
     def action_undo(self, *args):
         if self.undosequence.can_undo():
             actions = self.undosequence.undo()
+            self._after_undo()
             self._scroll_to_actions(actions)
 
     def action_redo(self, *args):
         if self.undosequence.can_redo():
             actions = self.undosequence.redo()
+            self._after_undo()
             self._scroll_to_actions(actions)
 
+    def _remember_positions(self) -> None:
+        """Remember where we are, so that undo leads back to it"""
+        pin = self._pin
+        if not pin and self.num_panes == 2 and self.cursor.chunk is not None:
+            words = self._get_current_words()
+            has_word = words and words[1] is not None
+            pin = Pin(
+                self.cursor.pane, self.cursor.pos,
+                self.linediffer.get_merged_chunk(self.cursor.chunk),
+                word=words[0][words[1]] if has_word else None)
+        self.splits.remember(pin)
+
+    def _after_undo(self) -> None:
+        pin = self.splits.restore()
+        self._pin = None
+        self._compare_after_moving_marks()
+        if pin and pin.pane == self.cursor.pane:
+            buf = self.textbuffer[pin.pane]
+            self._pin = pin
+            buf.place_cursor(buf.get_iter_at_offset(pin.pos))
+        self._update_current_change()
+
     def on_text_insert_text(self, buf, it, text, textlen):
+        self._is_text_changing = True
         self.undosequence.add_action(
             BufferInsertionAction(buf, it.get_offset(), text))
         buf.create_mark("insertion-start", it, True)
 
     def on_text_delete_range(self, buf, it0, it1):
+        self._is_text_changing = True
         text = buf.get_text(it0, it1, False)
         self.lines_removed = it1.get_line() - it0.get_line()
         self.undosequence.add_action(
@@ -1713,6 +2263,8 @@ class FileDiff(Gtk.Box, MeldDoc):
         """
 
         self.msgarea_mgr[pane].clear()
+        self.splits.clear()
+        self._pin = None
 
         buf = self.textbuffer[pane]
         buf.data.reset(gfile, MeldBufferState.LOADING)
@@ -3036,6 +3588,11 @@ class FileDiff(Gtk.Box, MeldDoc):
 
         def current_chunk_check(i):
             def chunks(change):
+                if self.cursor.chunk is None:
+                    return False
+                if self.num_panes == 2:
+                    return change == self.linediffer.get_chunk(
+                        self.cursor.chunk, i)
                 chunk = self.linediffer.locate_chunk(i, change[1])[0]
                 return chunk == self.cursor.chunk
             return chunks
@@ -3106,18 +3663,18 @@ class FileDiff(Gtk.Box, MeldDoc):
         if copy_up:
             if chunk.end_a >= b0.get_line_count() and \
                chunk.start_b < b1.get_line_count():
-                # TODO: We need to insert a linebreak here, but there is no
-                # way to be certain what kind of linebreak to use.
-                t0 = t0 + "\n"
-            dst_start = b1.get_iter_at_line_or_eof(chunk.start_b)
-            mark0 = b1.create_mark(None, dst_start, True)
-            new_end = b1.insert_at_line(chunk.start_b, t0)
+                t0 = t0 + b1.get_newline(b0.get_newline())
+            chunk = chunk._replace(end_b=chunk.start_b)
         else:
-            dst_start = b1.get_iter_at_line_or_eof(chunk.end_b)
-            mark0 = b1.create_mark(None, dst_start, True)
-            new_end = b1.insert_at_line(chunk.end_b, t0)
-
+            chunk = chunk._replace(start_b=chunk.end_b)
+        dst_start = b1.get_iter_at_line_or_eof(chunk.start_b)
+        after_exchange = self._before_exchange(src, dst, chunk)
+        mark0 = b1.create_mark(None, dst_start, True)
+        new_end = b1.insert_at_line(chunk.start_b, t0, b0.get_newline())
         mark1 = b1.create_mark(None, new_end, True)
+        after_exchange(
+            b1.get_iter_at_line(chunk.start_b).get_offset(),
+            new_end.get_offset())
         # FIXME: If the inserted chunk ends up being an insert chunk, then
         # this animation is not visible; this happens often in three-way diffs
         self.textview[dst].add_fading_highlight(mark0, mark1, 'insert', 500000)
@@ -3129,6 +3686,8 @@ class FileDiff(Gtk.Box, MeldDoc):
         dst_start = b1.get_iter_at_line_or_eof(chunk.start_b)
         dst_end = b1.get_iter_at_line_or_eof(chunk.end_b)
         t0 = b0.get_text(src_start, src_end, False)
+        t0 = adapt_last_newline(b0, b1, chunk, t0)
+        after_exchange = self._before_exchange(src, dst, chunk)
         is_deletion = chunk.start_a == chunk.end_a
         if is_deletion and chunk.end_b >= b1.get_line_count():
             # See delete_chunk()
@@ -3138,10 +3697,16 @@ class FileDiff(Gtk.Box, MeldDoc):
         b1.delete(dst_start, dst_end)
         new_end = (
             dst_start if is_deletion
-            else b1.insert_at_line(chunk.start_b, t0))
+            else b1.insert_at_line(chunk.start_b, t0, b0.get_newline()))
         b1.place_cursor(b1.get_iter_at_line(chunk.start_b))
         b1.end_user_action()
         mark1 = b1.create_mark(None, new_end, True)
+        end = new_end.get_offset()
+        after_exchange(
+            end if is_deletion
+            else b1.get_iter_at_line(chunk.start_b).get_offset(), end)
+        self._stay_between_changes(src, src_end.get_offset(), dst, end)
+        self._remember_positions()
         if is_deletion:
             # TODO: Need a more specific colour here; conflict is wrong
             colour = 'conflict'
@@ -3152,6 +3717,97 @@ class FileDiff(Gtk.Box, MeldDoc):
             colour = 'insert'
         self.textview[dst].add_fading_highlight(mark0, mark1, colour, 500000)
 
+    def _before_exchange(
+        self, src: int, dst: int, chunk: DiffChunk,
+    ) -> Callable[[int, int], None]:
+        """Prepare for copying text. Returns a function to call after that."""
+        ranges = []
+        for pane, lines in ((src, chunk[1:3]), (dst, chunk[3:5])):
+            ranges.append([
+                self.textbuffer[pane].get_iter_at_line_or_eof(line).get_offset()
+                for line in lines])
+        return self._keep_positions(src, dst, *ranges)
+
+    def _keep_positions(
+        self, src: int, dst: int, src_range: Sequence[int],
+        dst_range: Sequence[int],
+    ) -> Callable[[int, int], None]:
+        self._remember_positions()
+        keep = self.splits.before_exchange(src, dst, src_range, dst_range)
+
+        def after_exchange(start: int, end: int) -> None:
+            keep(start, end)
+            self._compare_after_moving_marks()
+            self._remember_positions()
+        return after_exchange
+
+    def _compare_after_moving_marks(self) -> None:
+        """Make the comparison match the marks that it depends on"""
+        if self.linediffer.syncpoints:
+            self.linediffer.recompare(self.buffer_filtered)
+        elif self.splits.is_active:
+            self.linediffer.update_splits(self.buffer_filtered)
+        else:
+            return
+        self._update_current_change()
+
+    def _update_current_change(self) -> None:
+        """Update what depends on the cursor, even if something else has focus"""
+        if self.focus_pane:
+            self.on_cursor_position_changed(
+                self.focus_pane.get_buffer(), None, True)
+
+    def replace_words(
+        self, src: int, dst: int, piece: Piece, *, is_selection: bool,
+    ) -> None:
+        """Replace just a part of a line, or any other piece of text"""
+        b0, b1 = self.textbuffer[src], self.textbuffer[dst]
+        src_start, src_end = piece.get_range(src)
+        start, end = piece.get_range(dst)
+        text = self.splits.get_text(src, piece)
+        insert_line = None
+        newline = ""
+        if not is_selection:
+            chunk = self.get_action_chunk(src, dst)
+            if chunk.start_b == chunk.end_b:
+                # It's a new line that we only want a part of. Still, this must
+                # not end up in front of the next line.
+                insert_line = chunk.start_b
+                if insert_line < b1.get_line_count():
+                    newline = b1.get_newline(b0.get_newline())
+            elif chunk.start_a == chunk.end_a:
+                lines = self.splits.get_offsets(get_lines(chunk._replace(
+                    start_a=chunk.start_b, end_a=chunk.end_b,
+                    start_b=chunk.start_a, end_b=chunk.end_a,
+                ) if dst == 1 else chunk)).get_range(dst)
+                rest = b1.get_text(*(
+                    b1.get_iter_at_offset(x) for x in lines), False)
+                rest = rest[:start - lines[0]] + rest[end - lines[0]:]
+                is_last = chunk.end_b >= b1.get_line_count()
+                if not rest or not is_last and rest in ("\n", "\r\n"):
+                    # That was the last part, so the line can go
+                    self.replace_chunk(src, dst, chunk)
+                    return
+
+        after_exchange = self._keep_positions(
+            src, dst, (src_start, src_end), (start, end))
+        b1.begin_user_action()
+        if insert_line is not None:
+            it = b1.insert_at_line(
+                insert_line, text + newline, b0.get_newline())
+        else:
+            b1.delete(b1.get_iter_at_offset(start), b1.get_iter_at_offset(end))
+            it = b1.get_iter_at_offset(start)
+            b1.insert(it, text)
+        new_end = it.get_offset() - len(newline)
+        if insert_line is not None:
+            start = b1.get_iter_at_line(insert_line).get_offset()
+        b1.place_cursor(b1.get_iter_at_offset(start))
+        b1.end_user_action()
+        after_exchange(start, new_end)
+        self._stay_between_changes(src, src_end, dst, new_end)
+        self._remember_positions()
+
     def delete_chunk(self, src, chunk):
         b0 = self.textbuffer[src]
         it = b0.get_iter_at_line_or_eof(chunk.start_a)
@@ -3159,6 +3815,7 @@ class FileDiff(Gtk.Box, MeldDoc):
             # If this is the end of the buffer, we need to remove the
             # previous newline, because the current line has none.
             it.backward_cursor_position()
+        self._remember_positions()
         b0.delete(it, b0.get_iter_at_line_or_eof(chunk.end_a))
         mark0 = b0.create_mark(None, it, True)
         mark1 = b0.create_mark(None, it, True)
@@ -3211,18 +3868,6 @@ class FileDiff(Gtk.Box, MeldDoc):
         elif not valid_points:
             self.linediffer.syncpoints = []
 
-        if valid_points:
-            for mgr in self.msgarea_mgr:
-                msgarea = mgr.new_from_text_and_icon(
-                    _("Live comparison updating disabled"),
-                    _("Live updating of comparisons is disabled when "
-                      "synchronization points are active. You can still "
-                      "manually refresh the comparison, and live updates will "
-                      "resume when synchronization points are cleared."),
-                )
-                mgr.set_msg_id(FileDiff.MSG_SYNCPOINTS)
-                msgarea.show_all()
-
         self.refresh_comparison()
 
     def clear_sync_points(self, *args):
@@ -3230,9 +3875,6 @@ class FileDiff(Gtk.Box, MeldDoc):
         self.linediffer.syncpoints = []
         for t in self.textview:
             t.syncpoints = []
-        for mgr in self.msgarea_mgr:
-            if mgr.get_msg_id() == FileDiff.MSG_SYNCPOINTS:
-                mgr.clear()
         self.refresh_comparison()
 
     def action_swap(self, *args):

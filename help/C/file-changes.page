@@ -62,4 +62,32 @@ Hold down the <key>Ctrl</key> key to change the current action to <em>insert</em
 
 </section>
 
+
+
+<section id="change-parts">
+<title>Using only a part of a change</title>
+
+<p>
+When you compare two files, you can take the current change apart. Press
+<keyseq><key>Alt</key><key>S</key></keyseq> to split it into two parts, and
+again for smaller ones. If the cursor isn't in the first line of the change,
+it's split right there. <keyseq><key>Alt</key><key>W</key></keyseq> splits it
+into words, and <keyseq><key>Alt</key><key>Shift</key><key>S</key></keyseq>
+puts it together again.
+</p>
+<p>
+You can navigate between these parts and copy them like any other change. The
+current one has a frame on both sides, or another color if it's just a part of a
+line.
+</p>
+<p>
+You can also select some text and copy it with
+<keyseq><key>Alt</key><key>Left</key></keyseq> or
+<keyseq><key>Alt</key><key>Right</key></keyseq>. <app>Meld</app> marks the text
+on the other side that is going to be replaced. To replace something else, select
+it as well.
+</p>
+
+</section>
+
 </page>

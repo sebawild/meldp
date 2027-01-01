@@ -46,6 +46,9 @@ VIEW_ACCELERATORS: Dict[str, Union[str, Sequence[str]]] = {
     'view.file-copy-right-up': '<Alt>bracketright',
     'view.file-copy-left-down': '<Alt>semicolon',
     'view.file-copy-right-down': '<Alt>quoteright',
+    'view.split-change': '<Alt>S',
+    'view.split-change-into-words': '<Alt>W',
+    'view.join-change': '<Alt><Shift>S',
     'view.file-delete': ('<Alt>Delete', '<Alt>KP_Delete'),
     'view.show-overview-map': 'F9',
     # Folder comparison actions

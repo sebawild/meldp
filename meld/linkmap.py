@@ -122,8 +122,7 @@ class LinkMap(Gtk.DrawingArea):
             Gdk.cairo_set_source_rgba(context, self.fill_colors[c[0]])
             context.fill_preserve()
 
-            chunk_idx = self.filediff.linediffer.locate_chunk(left, c[1])[0]
-            if chunk_idx == self.filediff.cursor.chunk:
+            if self.views[0].current_chunk_check(c):
                 highlight = self.fill_colors['current-chunk-highlight']
                 Gdk.cairo_set_source_rgba(context, highlight)
                 context.fill_preserve()

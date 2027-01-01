@@ -283,7 +283,8 @@ class ActionGutter(Gtk.DrawingArea):
         start_idx = bisect.bisect(self.chunk_starts, start_line)
         end_idx = bisect.bisect(self.chunk_starts, end_line)
 
-        if start_idx > 0 and start_line <= self.chunks[start_idx - 1].end_a:
+        while start_idx > 0 and (
+                start_line <= self.chunks[start_idx - 1].end_a):
             start_idx -= 1
 
         return self.chunks[start_idx:end_idx]

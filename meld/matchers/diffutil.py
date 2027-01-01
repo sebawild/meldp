@@ -14,6 +14,8 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+from typing import Callable, Dict, Optional, Sequence, Set, Tuple
+
 from gi.repository import GObject
 
 from meld.matchers.myers import (
@@ -93,6 +95,12 @@ class Differ(GObject.GObject):
         self._merge_cache = []
         self._line_cache = [[], [], []]
         self.ignore_blanks = False
+        #: Cuts changes between two files into smaller ones, if set
+        self.splitter: Optional[
+            Callable[[Sequence[DiffChunk]], Sequence[DiffChunk]]] = None
+        self._chunk_index: Dict[Tuple, int] = {}
+        #: Changes that are just a part of one, because of the splitter
+        self._parts: Set[DiffChunk] = set()
         self._initialised = False
         self._has_mergeable_changes = (False, False, False, False)
 
@@ -111,6 +119,15 @@ class Differ(GObject.GObject):
                 self._merge_cache[i] = (consume_blank_lines(c[0], texts, 1, 0),
                                         consume_blank_lines(c[1], texts, 1, 2))
             self._merge_cache = [x for x in self._merge_cache if any(x)]
+
+        self._parts = set()
+        if self.splitter and self.num_sequences == 2:
+            chunks = [chunk for chunk, _ in self._merge_cache]
+            parts = self.splitter(chunks)
+            self._parts = set(parts).difference(chunks)
+            self._merge_cache = [(chunk, None) for chunk in parts]
+        self._chunk_index = {
+            chunks: i for i, chunks in enumerate(self._merge_cache)}
 
         # Calculate chunks that were added (in the new but not the old merge
         # cache), removed (in the old but not the new merge cache) and changed
@@ -255,8 +272,36 @@ class Differ(GObject.GObject):
                 return i
         return len(self.diffs[whichdiffs])
 
+    def update_splits(self, texts):
+        """Cut changes into smaller ones again, without comparing anything"""
+        self._old_merge_cache = set(self._merge_cache)
+        self._changed_chunks = tuple()
+        self._update_merge_cache(texts)
+
+    def recompare(self, texts):
+        """Compare everything right now, for when that's faster than waiting"""
+        for which in range(self.num_sequences - 1):
+            self.diffs[which] = self._compare_with_syncpoints(
+                which, texts[1], texts[which * 2], self._get_syncpoints(which))
+        self.update_splits(texts)
+
+    def get_merged_chunk(self, index):
+        """Get an item of `all_changes()`"""
+        return self._merge_cache[index]
+
+    def is_part(self, index):
+        """Whether a change is just a part of one, because of the splitter"""
+        return self._merge_cache[index][0] in self._parts
+
+    def find_index(self, chunks):
+        """Get the index of an item of `all_changes()`, or None"""
+        return self._chunk_index.get(chunks)
+
     def has_chunk(self, to_pane, chunk):
         """Return whether the pane/chunk exists in the current Differ"""
+        if self.num_sequences == 2:
+            # Small changes may share a line, so that's no way to find them
+            return (chunk, None) in self._chunk_index
         sequence = 1 if to_pane == 2 else 0
         chunk_index, _, _ = self.locate_chunk(1, chunk.start_a)
         if chunk_index is None:
@@ -310,6 +355,25 @@ class Differ(GObject.GObject):
     def has_mergeable_changes(self, which):
         return self._has_mergeable_changes[which:which + 2]
 
+    def _get_syncpoints(self, which):
+        """Get synchronization points as pairs of lines, both in order
+
+        Edits can make them cross each other. There's no way to compare the
+        texts then, so this leaves out the later one.
+        """
+        points = []
+        for point in sorted(
+                (s[which][0](), s[which][1]()) for s in self.syncpoints):
+            if not points or point[1] >= points[-1][1]:
+                points.append(point)
+        return points
+
+    def _compare_with_syncpoints(self, which, lines1, linesx, points):
+        matcher = self._sync_matcher(None, lines1, linesx, syncpoints=points)
+        for _step in matcher.initialise():
+            pass
+        return matcher.get_difference_opcodes()
+
     def _change_sequence(self, which, sequence, startidx, sizechange, texts):
         diffs = self.diffs[which]
         lines_added = [0, 0, 0]
@@ -340,7 +404,26 @@ class Differ(GObject.GObject):
             return DiffChunk._make((c[0], c[1] + o1, c[2] + o1,
                                     c[3] + o2, c[4] + o2))
 
-        newdiffs = self._matcher(None, lines1, linesx).get_difference_opcodes()
+        points = []
+        for point1, pointx in self._get_syncpoints(which):
+            if point1 <= range1[0] and pointx <= rangex[0] or (
+                    point1 >= range1[1] and pointx >= rangex[1]):
+                continue
+            if not (range1[0] <= point1 <= range1[1]
+                    and rangex[0] <= pointx <= rangex[1]):
+                # A synchronization point has lost its place, and may affect
+                # any other part of the comparison now
+                self.diffs[which] = self._compare_with_syncpoints(
+                    which, texts[1], texts[x], self._get_syncpoints(which))
+                return
+            points.append((point1 - range1[0], pointx - rangex[0]))
+
+        if points:
+            newdiffs = self._compare_with_syncpoints(
+                which, lines1, linesx, points)
+        else:
+            newdiffs = self._matcher(
+                None, lines1, linesx).get_difference_opcodes()
         newdiffs = [offset(c, range1[0], rangex[0]) for c in newdiffs]
 
         if hiidx < len(self.diffs[which]):
@@ -355,6 +438,12 @@ class Differ(GObject.GObject):
         start = top_chunk[0]
         if start is None:
             start = top_chunk[2]
+        elif self.num_sequences == 2:
+            # Several small changes may be at the same line, or next to it
+            end_index = 2 if textindex == 1 else 4
+            while start > 0 and (
+                    self._merge_cache[start - 1][0][end_index] >= lo_line):
+                start -= 1
         bottom_chunk = self.locate_chunk(textindex, hi_line)
         end = bottom_chunk[0]
         if end is None:
@@ -510,10 +599,9 @@ class Differ(GObject.GObject):
 
         for i in range(self.num_sequences - 1):
             if self.syncpoints:
-                syncpoints = [(s[i][0](), s[i][1]()) for s in self.syncpoints]
-                matcher = self._sync_matcher(None,
-                                             sequences[1], sequences[i * 2],
-                                             syncpoints=syncpoints)
+                matcher = self._sync_matcher(
+                    None, sequences[1], sequences[i * 2],
+                    syncpoints=self._get_syncpoints(i))
             else:
                 matcher = self._matcher(None, sequences[1], sequences[i * 2])
             work = matcher.initialise()

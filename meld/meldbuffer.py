@@ -69,18 +69,31 @@ class MeldBuffer(GtkSource.Buffer):
             return self.get_end_iter()
         return self.get_iter_at_line(line)
 
-    def insert_at_line(self, line, text):
+    def get_newline(self, default: str = "\n") -> str:
+        """Get the kind of line break that the first line has
+
+        :param default: The result if there is just one line
+        """
+        end = self.get_start_iter()
+        if not end.ends_line():
+            end.forward_to_line_end()
+        next_line = end.copy()
+        next_line.forward_line()
+        return self.get_text(end, next_line, False) or default
+
+    def insert_at_line(self, line, text, newline="\n"):
         """Insert text at the given line, or the end of the buffer.
 
         This method is like insert, but if asked to insert something past the
         last line in the buffer, this will insert at the end, and will add a
         linebreak before the inserted text. The last line in a Gtk.TextBuffer
         is guaranteed never to have a newline, so we need to handle this.
+
+        :param newline: What to add in this case if there is no other line here
+            that shows which kind of newline to use
         """
         if line >= self.get_line_count():
-            # TODO: We need to insert a linebreak here, but there is no
-            # way to be certain what kind of linebreak to use.
-            text = "\n" + text
+            text = self.get_newline(newline) + text
         it = self.get_iter_at_line_or_eof(line)
         self.insert(it, text)
         return it

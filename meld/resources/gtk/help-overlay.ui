@@ -336,6 +336,27 @@
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
+                <property name="action-name">view.split-change</property>
+                <property name="title" translatable="yes" context="shortcut window">Split change</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.split-change-into-words</property>
+                <property name="title" translatable="yes" context="shortcut window">Split change into words</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.join-change</property>
+                <property name="title" translatable="yes" context="shortcut window">Join change again</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
                 <property name="action-name">view.file-pull-left</property>
                 <property name="title" translatable="yes" context="shortcut window">Pull change from left</property>
               </object>

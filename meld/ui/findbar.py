@@ -14,7 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-from typing import ClassVar, Optional
+from typing import ClassVar, Optional, Tuple
 
 from gi.repository import GObject, Gtk, GtkSource
 
@@ -47,6 +47,9 @@ class FindBar(Gtk.Grid):
     )
     def activate_secondary(self) -> None:
         self._find_text(backwards=True)
+
+    #: The last match, as a buffer and two offsets
+    found: Optional[Tuple[Gtk.TextBuffer, int, int]] = None
 
     def __init__(self, parent):
         super().__init__()
@@ -184,6 +187,7 @@ class FindBar(Gtk.Grid):
 
         if match:
             self.wrap_box.set_visible(wrapped)
+            self.found = (buf, start.get_offset(), end.get_offset())
             buf.place_cursor(start)
             buf.move_mark(buf.get_selection_bound(), end)
             self.textview.scroll_to_mark(

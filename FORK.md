@@ -2,9 +2,10 @@
 
 This is [Meld](https://meld.app) 3.24.1 with a view for patches, patches from
 folders and from changes in Git, merges that start with everything in place
-that isn't a conflict, a filter for files that exist on one side only, quicker
-blank comparisons, and safer ways to write files. The command is `meldp`. It
-lives next to a regular Meld, which it doesn't touch.
+that isn't a conflict, changes that can be taken apart, a filter for files that
+exist on one side only, quicker blank comparisons, and safer ways to write
+files. The command is `meldp`. It lives next to a regular Meld, which it doesn't
+touch.
 
 ## Setup
 
@@ -99,6 +100,32 @@ It works the same way when you open a file with conflicts from the version
 control view. If you've already started to edit the file, you get your own
 version in the middle instead.
 
+## Parts of a change
+
+When comparing two files, a change can be taken apart while going through them:
+
+* **Alt+S** splits the current change, and goes to the first part. Repeat this
+  for smaller ones. New lines are cut in half, rather between two paragraphs or
+  before an `\item` if there's one nearby. In changed lines, versions of the
+  same line stay together. If the cursor is further down in the change, it's
+  split right there.
+* **Alt+W** goes on with single words. That's also what Alt+S does when there's
+  just one line left. In a new line, these are sentences first, and then
+  smaller parts.
+* **Alt+Shift+S** puts the words together again, and then the lines.
+
+Everything else works as always: Alt+Down and Alt+Up go to the next and the
+previous part, Alt+Left and Alt+Right copy it. An orange frame, or orange text,
+shows on both sides what that is going to be. Other changes stay as they are,
+and undo also brings back the parts.
+
+Another way is to **select** some text, and then press Alt+Left or Alt+Right.
+Meld looks for its counterpart, and marks it in orange. If that isn't the right
+one, select something there, too. Lines that have no counterpart are added, and
+don't replace anything.
+
+Merges of three files always copy complete changes.
+
 ## Folders
 
 *File Filters* (F8) has two new entries, *Only on the Left* and *Only on the
@@ -147,6 +174,9 @@ word, too. Open comparisons switch right away.
   it goes to the trash before the result replaces it.
 * A file that couldn't be loaded completely can't be saved under its name.
   Regular Meld truncates it.
+* With synchronization points, the comparison is always up to date. Regular Meld
+  doesn't update it after an edit, so that the next Alt+Right may overwrite
+  other lines than the ones it shows.
 * *Revert* during `git mergetool` doesn't lose the merge any more. In regular
   Meld, the result then ends up in a temporary file.
 

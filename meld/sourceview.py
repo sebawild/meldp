@@ -16,7 +16,9 @@
 
 import logging
 from enum import Enum
+from typing import Optional, Tuple
 
+import cairo
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, GtkSource, Pango
 
 from meld.meldbuffer import MeldBuffer
@@ -220,6 +222,11 @@ class MeldSourceView(GtkSource.View, SourceViewHelperMixin):
             inline_tag.props.draw_spaces = True
             buf.get_tag_table().add(inline_tag)
         buf.create_tag("dimmed")
+        buf.create_tag("current-piece")
+        self._has_mark = False
+        self._marked_lines: Optional[Tuple[int, int]] = None
+        #: Where to draw a line between two characters
+        self._marked_place: Optional[int] = None
         self.set_buffer(buf)
         self.connect('notify::overscroll-num-lines', self.notify_overscroll)
 
@@ -255,6 +262,57 @@ class MeldSourceView(GtkSource.View, SourceViewHelperMixin):
 
         clipboard = self.get_clipboard(Gdk.SELECTION_CLIPBOARD)
         clipboard.request_text(text_received_cb)
+
+    def mark_piece(
+        self, bounds: Optional[Tuple[int, int]],
+        lines: Optional[Tuple[int, int]] = None,
+    ) -> None:
+        """Mark a part of a change, or remove the mark
+
+        :param bounds: The start and the end of the text
+        :param lines: Put a frame around these lines instead. That's a line
+            between two others if there aren't any.
+        """
+        if not (bounds or lines or self._has_mark):
+            return
+        self._has_mark = bool(bounds or lines)
+        buf = self.get_buffer()
+        buf.remove_tag_by_name("current-piece", *buf.get_bounds())
+        self._marked_lines = lines
+        self._marked_place = None
+        if bounds and not lines:
+            if bounds[0] < bounds[1]:
+                buf.apply_tag_by_name("current-piece", *(
+                    buf.get_iter_at_offset(x) for x in bounds))
+            else:
+                self._marked_place = bounds[0]
+        self.queue_draw()
+
+    def _draw_marks(self, context: cairo.Context) -> None:
+        context.set_source_rgba(*self.piece_color)
+        if self._marked_lines:
+            clip = Gdk.cairo_get_clip_rectangle(context)[1]
+            start, end = (
+                self.get_y_for_line_num(line) for line in self._marked_lines)
+            if start == end:
+                context.rectangle(clip.x, start - 2, clip.width, 3)
+            else:
+                context.rectangle(clip.x, start, clip.width, 2)
+                context.rectangle(clip.x, end - 2, clip.width, 2)
+                left, right = (
+                    self.window_to_buffer_coords(
+                        Gtk.TextWindowType.TEXT, x, 0)[0]
+                    for x in (0, self.get_window(
+                        Gtk.TextWindowType.TEXT).get_width()))
+                context.rectangle(left, start, 2, end - start)
+                context.rectangle(right - 2, start, 2, end - start)
+            context.fill()
+        if self._marked_place is not None:
+            # There's no text that could have another color
+            rect = self.get_iter_location(
+                self.get_buffer().get_iter_at_offset(self._marked_place))
+            context.rectangle(rect.x - 2, rect.y, 4, rect.height)
+            context.fill()
 
     def add_fading_highlight(
             self, mark0, mark1, colour_name, duration,
@@ -292,6 +350,10 @@ class MeldSourceView(GtkSource.View, SourceViewHelperMixin):
             tag = buf.get_tag_table().lookup("dimmed")
             tag.props.foreground_rgba = colour_lookup_with_fallback(
                 "meld:dimmed", "foreground")
+            tag = buf.get_tag_table().lookup("current-piece")
+            self.piece_color, tag.props.foreground_rgba = get_text_colours(
+                "meld:current-piece")
+            tag.props.background_rgba = self.piece_color
 
     def do_realize(self):
         bind_settings(self)
@@ -392,6 +454,8 @@ class MeldSourceView(GtkSource.View, SourceViewHelperMixin):
             context.rectangle(x, ypos, width, line_height)
             context.set_source_rgba(*self.highlight_color)
             context.fill()
+
+        self._draw_marks(context)
 
         # Draw syncpoint indicator lines
         for syncpoint in self.syncpoints:

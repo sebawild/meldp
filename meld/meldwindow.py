@@ -111,6 +111,8 @@ class MeldWindow(Gtk.ApplicationWindow):
         self.connect(
             "drag_data_received", self.on_widget_drag_data_received)
 
+        self.connect("key-press-event", self.on_key_press_event)
+
         self.window_state = SavedWindowState()
         self.window_state.bind(self)
 
@@ -122,6 +124,34 @@ class MeldWindow(Gtk.ApplicationWindow):
         if IS_DEVEL:
             style_context = self.get_style_context()
             style_context.add_class("devel")
+
+    def on_key_press_event(self, window, event: Gdk.EventKey) -> bool:
+        """Handle accelerators with Alt and a letter
+
+        Mnemonics look the same, and GTK prefers these. That's even the case
+        for items of menus that aren't open, and which letters they use depends
+        on the language.
+        """
+        key = Gdk.keyval_to_lower(event.keyval)
+        modifiers = event.state & Gtk.accelerator_get_default_mod_mask()
+        if (
+            not Gdk.KEY_a <= key <= Gdk.KEY_z
+            or not modifiers & Gdk.ModifierType.MOD1_MASK
+            # A menu is open
+            or Gtk.grab_get_current()
+        ):
+            return False
+        doc = self.current_doc()
+        if not isinstance(doc, MeldDoc):
+            return False
+        accel = Gtk.accelerator_name(key, modifiers)
+        for name in self.get_application().get_actions_for_accel(accel):
+            action = doc.view_action_group.lookup_action(
+                name.removeprefix("view."))
+            if action and action.get_enabled():
+                action.activate(None)
+                return True
+        return False
 
     def do_realize(self):
         Gtk.ApplicationWindow.do_realize(self)

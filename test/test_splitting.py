@@ -1,0 +1,167 @@
+
+from unittest import mock
+
+import pytest
+
+from meld.matchers.diffutil import Differ
+from meld.matchers.myers import DiffChunk
+from meld.refine import Piece
+from meld.undo import UndoSequence
+
+
+class Texts:
+    """Two texts with a comparison, like in FileDiff but without any widgets"""
+
+    def __init__(self, *texts):
+        from meld.meldbuffer import MeldBuffer
+        from meld.splitting import ChangeSplitter
+
+        with mock.patch("meld.meldbuffer.bind_settings", mock.DEFAULT):
+            self.buffers = [MeldBuffer() for _ in range(2)]
+        for buf, text in zip(self.buffers, texts):
+            buf.set_text(text)
+        self.points = []
+        self.undo = UndoSequence(self.buffers)
+        self.splits = ChangeSplitter(
+            self.buffers, self.undo, lambda: self.points)
+        self.differ = Differ()
+        self.differ.splitter = self.splits.split_chunks
+        self.update()
+
+    def update(self):
+        for _ in self.differ.set_sequences_iter(
+                [self.get(pane).split("\n") for pane in range(2)]):
+            pass
+
+    def get(self, pane):
+        buf = self.buffers[pane]
+        return buf.get_text(*buf.get_bounds(), False)
+
+    @property
+    def changes(self):
+        """What's in each change, on the left and on the right"""
+        from meld.splitting import get_lines
+
+        pieces = [
+            self.splits.get_offsets(get_lines(chunk))
+            for chunk, _none in self.differ.all_changes()]
+        return [
+            tuple(self.splits.get_text(pane, p) for pane in range(2))
+            for p in pieces]
+
+    def copy(self, index, src):
+        """Copy a change, in the same way as FileDiff.replace_chunk()"""
+        from meld.filediff import FileDiff
+
+        filediff = mock.Mock(FileDiff)
+        filediff.textbuffer = self.buffers
+        filediff.textview = [mock.Mock(), mock.Mock()]
+        filediff.splits = self.splits
+        filediff._before_exchange = (
+            lambda *args: FileDiff._before_exchange(filediff, *args))
+        filediff._keep_positions = (
+            lambda *args: FileDiff._keep_positions(filediff, *args))
+        chunk = self.differ.get_chunk(index, src, 1 - src)
+        FileDiff.replace_chunk(filediff, src, 1 - src, chunk)
+        self.update()
+
+
+@pytest.mark.parametrize("order", [(0, 0, 0), (1, 1, 0), (2, 1, 0), (2, 0, 0)])
+@pytest.mark.parametrize("src", [0, 1])
+@pytest.mark.parametrize("texts", [
+    # New lines, in the middle and at the end
+    ("a\n1\n2\n3\nz", "a\nz"), ("a\n1\n2\n3", "a"), ("1\n2\n3", ""),
+    ("a\n1\n2\n3\n", "a\n"), ("1\n2\n3\nz", "z"),
+    # Changed ones
+    ("a\n1\n2\n3\nz", "a\nx1\nx2\nx3\nz"), ("1\n2\n3", "x1\nx2\nx3"),
+])
+def test_copying_parts(texts, src, order):
+    """Parts stay apart, whatever happens to the other ones"""
+    t = Texts(*texts)
+    assert len(t.changes) == 1
+    chunk = next(t.differ.all_changes())[0]
+    for i in (1, 2):
+        t.splits.cut_lines(
+            chunk.start_b + i,
+            chunk.start_a + (i if chunk.tag == "replace" else 0))
+    t.update()
+    parts = t.changes
+    assert len(parts) == 3
+    for index in order:
+        t.copy(index, src)
+        del parts[index]
+        assert [
+            tuple(x.strip("\n") for x in change) for change in t.changes
+        ] == [tuple(x.strip("\n") for x in part) for part in parts]
+    assert t.get(0) == t.get(1) == texts[src]
+
+
+def test_undo_brings_cuts_back():
+    t = Texts("a\n1\n2\nz", "a\nz")
+    t.splits.cut_lines(2, 1)
+    t.update()
+    before = t.changes
+    assert before == [("1\n", ""), ("2\n", "")]
+    for buf in t.buffers:
+        from meld.meldbuffer import BufferDeletionAction, BufferInsertionAction
+
+        def on_insert(buf, it, text, _length):
+            t.undo.add_action(
+                BufferInsertionAction(buf, it.get_offset(), text))
+
+        def on_delete(buf, start, end):
+            t.undo.add_action(BufferDeletionAction(
+                buf, start.get_offset(), buf.get_text(start, end, False)))
+        buf.connect("insert-text", on_insert)
+        buf.connect("delete-range", on_delete)
+    t.splits.remember("context")
+    t.copy(0, 1)
+    assert t.changes == [("2\n", "")]
+    t.undo.undo()
+    assert t.splits.restore() == "context"
+    t.update()
+    assert t.changes == before
+
+
+def test_words():
+    t = Texts("a\nsort the runs, all\nz", "a\nfind the runs, both\nz")
+    chunk = DiffChunk("replace", 1, 2, 1, 2)
+    assert not t.splits.has_words(chunk)
+    assert t.splits.split_into_words(chunk)
+    assert t.splits.has_words(chunk)
+    assert [
+        tuple(t.splits.get_text(pane, p) for pane in range(2))
+        for p in t.splits.get_words(chunk)] == [("sort", "find"), ("all", "both")]
+    assert t.splits.join(chunk, chunk)
+    assert not t.splits.has_words(chunk)
+    assert not t.splits.join(chunk, chunk)
+
+
+@pytest.mark.parametrize("text, parts", [
+    ("One is here. Two is there.", ["One is here.", " Two is there."]),
+    ("one two", ["one", " two"]),
+    # There's nothing to split
+    ("word", None), ("", None), (" ", None),
+])
+def test_words_in_new_lines(text, parts):
+    t = Texts(f"a\n{text}\nz", "a\nz")
+    chunk = DiffChunk("insert", 1, 1, 1, 2)
+    assert t.splits.split_into_words(chunk) == bool(parts)
+    assert t.splits.has_words(chunk) == bool(parts)
+    if parts:
+        assert [
+            t.splits.get_text(0, p) for p in t.splits.get_words(chunk)] == parts
+        # A word doesn't get any smaller
+        assert not t.splits.cut_words(Piece(2, 5, 2, 2))
+
+
+def test_synchronization_points_stay_with_their_lines():
+    t = Texts("a\n1\n2\nz", "a\nz")
+    line_z = [
+        buf.create_mark(None, buf.get_iter_at_line(line))
+        for buf, line in zip(t.buffers, (3, 1))]
+    t.points = [line_z]
+    t.copy(0, 0)
+    assert [
+        buf.get_iter_at_mark(mark).get_line()
+        for buf, mark in zip(t.buffers, line_z)] == [3, 3]
