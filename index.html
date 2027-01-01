@@ -44,8 +44,8 @@ header.site{border-top:5px solid var(--ink-strong);border-bottom:1px solid var(-
 header.site .wrapper{display:flex;align-items:center;justify-content:space-between;gap:4px 20px;min-height:56px;flex-wrap:wrap}
 header.site .name{display:flex;align-items:center;gap:10px;font:bold 26px var(--mono);letter-spacing:.02em;color:var(--accent)}
 header.site .name img{width:30px;height:30px}
-header.site nav a{color:var(--ink);margin-left:20px;font-size:17px}
-header.site nav a:first-child{margin-left:0}
+header.site nav{display:flex;flex-wrap:wrap;gap:2px 20px}
+header.site nav a{color:var(--ink);font-size:17px}
 
 .hero{padding:54px 0 26px}
 .hero h1{font-size:2.15rem;line-height:1.2;max-width:26ch}
@@ -78,7 +78,7 @@ footer{border-top:1px solid var(--rule-soft);padding:22px 0 40px;font-size:.875e
 @media (max-width:700px){
   body{font-size:17px} .wrapper{padding:0 16px} .three{grid-template-columns:1fr;gap:16px}
   .hero{padding-top:32px} .hero h1{font-size:1.7rem}
-  header.site .wrapper{padding-top:8px;padding-bottom:8px} header.site nav a{margin:0 16px 0 0}
+  header.site .wrapper{padding-top:8px;padding-bottom:8px} header.site nav{column-gap:16px}
   dl.keys{grid-template-columns:1fr;gap:2px} dl.keys dd{margin-bottom:8px}
 }
 </style>
@@ -88,7 +88,7 @@ footer{border-top:1px solid var(--rule-soft);padding:22px 0 40px;font-size:.875e
   <div class="wrapper">
     <span class="name"><img src="img/icon.svg" alt="" width="30" height="30">meldp</span>
     <nav aria-label="Main">
-      <a href="#patches">Patches</a><a href="#parts">Parts</a><a href="#merging">Merging</a><a href="#folders">Folders</a><a href="#install">Install</a>
+      <a href="#patches">Patches</a><a href="#parts">Parts</a><a href="#staging">Staging</a><a href="#merging">Merging</a><a href="#folders">Folders</a><a href="#install">Install</a>
       <a href="https://github.com/sebawild/meldp">GitHub</a>
     </nav>
   </div>
@@ -147,7 +147,8 @@ git show some-branch | meldp --patch -  # right out of Git</pre></li>
     <p class="note">It reads unified diffs, which is what Git and <code>diff -u</code> write.</p>
     <h3>Right from the clipboard</h3>
     <p>Somebody has sent you a patch for a file, or you’ve found one on a web page? Copy it, open the file
-      (<code>meldp runs.tex</code>), and press <kbd>Ctrl+Shift+V</kbd>.</p>
+      (<code>meldp runs.tex</code>), and press <kbd>Ctrl+Shift+V</kbd>. In the view of
+      a folder or repository, <em>Paste Patch</em> lists all files in the patch, and how well they fit.</p>
     <figure class="shot">
       <a href="img/paste.png"><img src="img/paste.png" width="2200" height="800" loading="lazy"
         alt="Two panes with “runs.tex — with the patch” on the left and the file itself on the right. Two lines are different. Above, there are two equations: “new version = runs.tex + patch” is selected, the other one is “old version + patch = runs.tex”."></a>
@@ -199,6 +200,28 @@ git show some-branch | meldp --patch -  # right out of Git</pre></li>
       <figcaption>Above, the second half of a change is next. Below, it’s a block within a line. Brackets and dollar signs
         stay in pairs, so that TeX and Markdown still work after copying a block.</figcaption>
     </figure>
+  </section>
+
+  <section id="staging">
+    <h2>Choose what goes into a commit</h2>
+    <p>You’ve fixed a typo and rewritten a proof, and these should be two commits. Open the file with
+      <code>meldp proof.tex</code>, or click <em>Stage Changes</em> in the view of the repository. Then the next commit is
+      a text next to yours, and you copy what it should get:</p>
+    <dl class="keys">
+      <dt><kbd>Alt+G</kbd></dt><dd>shows what isn’t staged yet, with the staged version on the left.</dd>
+      <dt><kbd>Alt+Left</kbd></dt><dd>copies a change there. Selecting and splitting work as above, so it can be a few
+        words of a line.</dd>
+      <dt><kbd>Ctrl+S</kbd></dt><dd>saves the staged version. Your file stays as it is.</dd>
+    </dl>
+    <figure class="shot">
+      <a href="img/staging.png"><img src="img/staging.png" width="2000" height="980" loading="lazy"
+        alt="The staged version of a TeX file on the left, under a green bar, and the file itself on the right. Three changes are left. Buttons above switch between all changes, those that aren’t staged, and those that are. Next to them is a button for committing."></a>
+      <figcaption>The first change is staged, and three are left. Green means that it’s the staging area and not a
+        file.</figcaption>
+    </figure>
+    <p><em>Staged</em> shows what the commit is going to have, and <em>Commit…</em> commits just that. The icon next to
+      each name says what you’re looking at: a file, a version from the repository, the staging area, a file with a patch
+      applied, or one of the sides of a merge.</p>
   </section>
 
   <section id="merging">
@@ -254,7 +277,8 @@ git show some-branch | meldp --patch -  # right out of Git</pre></li>
         trash.</li>
       <li>Saving changes the lines that you’ve edited, and nothing else. Line endings stay as they are.</li>
       <li>The old version of a file is there until the new one has reached the disk.</li>
-      <li>If another program has changed a file in the meantime, meldp notices that and asks.</li>
+      <li>If another program has changed a file in the meantime, meldp notices that and asks. Loading the new version
+        keeps the cursor in its line.</li>
     </ul>
     <p class="note">The details are in <a href="https://github.com/sebawild/meldp/blob/patch-mode/FORK.md">FORK.md</a>.</p>
   </section>
