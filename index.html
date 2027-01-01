@@ -88,7 +88,7 @@ footer{border-top:1px solid var(--rule-soft);padding:22px 0 40px;font-size:.875e
   <div class="wrapper">
     <span class="name"><img src="img/icon.svg" alt="" width="30" height="30">meldp</span>
     <nav aria-label="Main">
-      <a href="#patches">Patches</a><a href="#merging">Merging</a><a href="#folders">Folders</a><a href="#install">Install</a>
+      <a href="#patches">Patches</a><a href="#parts">Parts</a><a href="#merging">Merging</a><a href="#folders">Folders</a><a href="#install">Install</a>
       <a href="https://github.com/sebawild/meldp">GitHub</a>
     </nav>
   </div>
@@ -153,6 +153,42 @@ git show some-branch | meldp --patch -  # right out of Git</pre></li>
         alt="The window for saving a patch. Two buttons show equations: “repository + patch = working copy”, which makes your changes, and “repository = working copy + patch”, which undoes them. Below is the patch, with its lines in the same colors."></a>
       <figcaption>Orange is what’s only in the repository, blue is what’s only in your version. Each patch is tried out on
         a copy before you get to see it.</figcaption>
+    </figure>
+  </section>
+
+  <section id="parts">
+    <h2>Copy just the part you want</h2>
+    <p>An orange box shows which change is next, and <kbd>Alt+Right</kbd> or <kbd>Alt+Left</kbd> copies it. But what if
+      you’d like only a part of it, or many changes at once? When comparing two files, there are two ways to do
+      that.</p>
+    <h3>Select it</h3>
+    <p>Select some text, and meldp marks its counterpart in the other file while you do. It can be half a sentence, or
+      several pages with many changes. The same keys now copy just that. If you’d rather replace something else, select
+      that on the other side, too.</p>
+    <figure class="shot">
+      <a href="img/selection.png"><img src="img/selection.png" width="2000" height="860" loading="lazy"
+        alt="Two versions of a text side by side. On the left, seven lines are selected, starting and ending in the middle of a line. On the right, the text that belongs to them is orange, and the changed words in it have a deeper orange."></a>
+      <figcaption>Selected on the left, marked on the right. What has really changed is a deeper orange there, and
+        underlined in the selection.</figcaption>
+    </figure>
+    <h3>Or split the change</h3>
+    <p>This one is for the keyboard. You go through a file, <kbd>Alt+Down</kbd>, <kbd>Alt+Right</kbd>,
+      <kbd>Alt+Down</kbd>, and then there’s a change that’s only half right:</p>
+    <dl class="keys">
+      <dt><kbd>Alt+S</kbd></dt><dd>splits it in two, and takes you to the first part. Press it again for smaller ones: fewer
+        lines, then blocks within a line, then words.</dd>
+      <dt><kbd>Alt+W</kbd></dt><dd>goes right to the blocks within the lines.</dd>
+      <dt><kbd>Alt+Shift+S</kbd></dt><dd>goes one step back.</dd>
+      <dt><kbd>Alt+Page Down</kbd> <kbd>Alt+Page Up</kbd></dt><dd>move the cursor to the same part on the other side.</dd>
+    </dl>
+    <p>Then go on as before. The parts are changes like all the others, and the rest of the file stays as it is.</p>
+    <figure class="shot">
+      <a href="img/part-lines.png"><img src="img/part-lines.png" width="1908" height="324" loading="lazy"
+        alt="A change of four lines that is split in two. The second half has an orange box on both sides: two lines on the left, three on the right."></a>
+      <a href="img/part-blocks.png"><img src="img/part-blocks.png" width="1908" height="216" loading="lazy"
+        alt="A line of TeX with three changes. The last one is orange: “($i$, $j$)” on the left, “$(i,j)$” on the right."></a>
+      <figcaption>Above, the second half of a change is next. Below, it’s a block within a line. Brackets and dollar signs
+        stay in pairs, so that TeX and Markdown still work after copying a block.</figcaption>
     </figure>
   </section>
 
