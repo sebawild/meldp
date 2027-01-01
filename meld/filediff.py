@@ -66,6 +66,7 @@ from meld.misc import user_critical, with_focused_pane
 from meld.patch.creator import Creation, create_file_patch
 from meld.patchdialog import PatchDialog, PatchInfo, Scope
 from meld.patchpaste import PatchPaster
+from meld.positions import PositionMap, ViewState
 from meld.recent import RecentType
 from meld.refine import (
     MAX_TEXT,
@@ -375,6 +376,11 @@ class FileDiff(Gtk.Box, MeldDoc):
         self.warned_bad_comparison = False
         self._keymask = 0
         self.meta = {}
+        #: Where to go back to after reloading a file
+        self._kept_view: Optional[ViewState] = None
+        #: Whether to go to the first change as soon as the files are loaded
+        self._is_new = True
+        self._num_loading = 0
         self.lines_removed = 0
         self.focus_pane = None
         self.textbuffer = [v.get_buffer() for v in self.textview]
@@ -2454,6 +2460,9 @@ class FileDiff(Gtk.Box, MeldDoc):
         if len(gfiles) != self.num_panes:
             return
 
+        # In a merge, this means starting again
+        self._keep_view(
+            gfiles, self.comparison_mode != FileComparisonMode.AutoMerge)
         self.pre_comparison_init()
         self._clear_undo()
 
@@ -2481,23 +2490,118 @@ class FileDiff(Gtk.Box, MeldDoc):
 
     def replace_version(
         self, pane: int, gfile: Gio.File, encoding: GtkSource.Encoding,
+        keep_view: bool,
     ) -> None:
-        """Load something else into a pane, and leave the others alone
+        """Load another version of what's in a pane
 
-        In contrast to `set_file()`, undo still works for these.
+        :param keep_view: Whether to stay at the same place. Otherwise, go to
+            the first change.
         """
-        self.pre_comparison_init()
-        if self.undosequence.has_actions_for(self.textbuffer[pane]):
-            self._clear_undo()
-        self.load_file_in_pane(pane, gfile, encoding)
+        self._keep_view([None], keep_view)
+        self._load_one_file(pane, gfile, encoding)
+
+    def _keep_view(
+        self, gfiles: Sequence[Optional[Gio.File]], is_same: bool = True,
+    ) -> None:
+        """Take note of all positions before loading files
+
+        It's only worth it if these are the same files as before.
+
+        :param gfiles: The file for each pane, or None if it doesn't change
+        """
+        is_same = is_same and all(
+            not gfile or (buf.data.gfile and gfile.equal(buf.data.gfile))
+            for gfile, buf in zip(gfiles, self.textbuffer))
+        if not is_same:
+            self._kept_view = None
+            self._is_new = True
+            return
+        buffers = self.textbuffer[:self.num_panes]
+        if self._kept_view or any(
+                buf.data.state is not MeldBufferState.LOAD_FINISHED
+                for buf in buffers):
+            # Either it's the first time, or we are still on the way back
+            return
+
+        def get_position(
+            buf: MeldBuffer, mark: Gtk.TextMark,
+        ) -> Tuple[int, int]:
+            it = buf.get_iter_at_mark(mark)
+            return it.get_line(), it.get_line_offset()
+
+        pane = self.cursor.pane
+        if pane is None:
+            pane = self.meta.get('focus_pane', min(1, self.num_panes - 1))
+        view, buf = self.textview[pane], buffers[pane]
+        area = view.get_visible_rect()
+        it = buf.get_iter_at_mark(buf.get_insert())
+        y, line_height = view.get_line_yrange(it)
+        if not area.y <= y <= area.y + area.height - line_height:
+            # The user has scrolled away from the cursor
+            it, y = view.get_line_at_y(area.y)
+        self._kept_view = ViewState(
+            pane, [list(self.buffer_texts[i][:]) for i in range(len(buffers))],
+            [(get_position(buf, buf.get_insert()),
+              get_position(buf, buf.get_selection_bound()))
+             for buf in buffers],
+            [(mark, i, get_position(buf, mark)[0])
+             for i, buf in enumerate(buffers)
+             for mark in self.syncpoints.points(i)],
+            it.get_line(), max(y - area.y, 0),
+            view.get_hadjustment().get_value())
+
+    def _restore_positions(self, view: ViewState) -> None:
+        """Go back to what the user was looking at
+
+        This moves cursors and synchronization points to where they belong now.
+        """
+        maps = []
+        for pane, lines in enumerate(view.lines):
+            buf = self.textbuffer[pane]
+            position_map = PositionMap(lines, self.buffer_texts[pane][:])
+            maps.append(position_map)
+            buf.select_range(*(
+                buf.get_iter_at_line_offset(*position_map.find(position))
+                for position in view.cursors[pane]))
+        for mark, pane, line in view.marks:
+            buf = self.textbuffer[pane]
+            buf.move_mark(
+                mark, buf.get_iter_at_line(maps[pane].find_line(line)))
+        line, _column = maps[view.pane].find((view.line, 0))
+        self.scheduler.add_task(
+            lambda: self._restore_scrolling(view, line), True)
+
+    def _restore_scrolling(self, view: ViewState, line: int) -> None:
+        buf, textview = self.textbuffer[view.pane], self.textview[view.pane]
+        it = buf.get_iter_at_line(line)
+        mark = buf.create_mark(None, it, True)
+        _y, line_height = textview.get_line_yrange(it)
+        space = textview.get_visible_rect().height - line_height
+        textview.scroll_to_mark(
+            mark, 0, True, 0, min(view.top / max(space, 1), 1))
+        buf.delete_mark(mark)
+        textview.get_hadjustment().set_value(view.left)
 
     def set_file(
             self,
             pane: int,
             gfile: Gio.File,
             encoding: GtkSource.Encoding = None):
+        self._keep_view([
+            gfile if i == pane else None for i in range(self.num_panes)])
+        self._load_one_file(pane, gfile, encoding)
+
+    def _load_one_file(
+        self, pane: int, gfile: Gio.File,
+        encoding: Optional[GtkSource.Encoding],
+    ) -> None:
+        """Load a file, and leave the other panes alone"""
         self.pre_comparison_init()
-        self._clear_undo()
+        if (
+            self.comparison_mode == FileComparisonMode.AutoMerge
+            or self.undosequence.has_actions_for(self.textbuffer[pane])
+        ):
+            self._clear_undo()
         self.load_file_in_pane(pane, gfile, encoding)
 
     def load_file_in_pane(
@@ -2540,6 +2644,7 @@ class FileDiff(Gtk.Box, MeldDoc):
         if custom_candidates:
             loader.set_candidate_encodings(custom_candidates)
 
+        self._num_loading += 1
         buf.move_mark_by_name(LOAD_PROGRESS_MARK, buf.get_start_iter())
         cancellable = Gio.Cancellable()
         errors = {}
@@ -2627,6 +2732,7 @@ class FileDiff(Gtk.Box, MeldDoc):
         gfile = loader.get_location()
         buf = loader.get_buffer()
         pane, errors = user_data
+        self._num_loading -= 1
 
         try:
             loader.load_finish(result)
@@ -2896,6 +3002,10 @@ class FileDiff(Gtk.Box, MeldDoc):
         return False
 
     def _diff_files(self, refresh=False):
+        """
+        :param refresh: Whether the files are still the same. Otherwise, go to
+            the first change.
+        """
         yield _("[%s] Computing differences") % self.label_text
         texts = self.buffer_filtered[:self.num_panes]
         # Conflicts have to stay exactly as they are
@@ -2949,9 +3059,17 @@ class FileDiff(Gtk.Box, MeldDoc):
     def _compare_files_internal(self):
         for i in self._merge_files():
             yield i
-        for i in self._diff_files():
+        view, is_new = self._kept_view, self._is_new
+        if not self._num_loading:
+            # Otherwise, this is going to happen once more
+            self._kept_view, self._is_new = None, False
+        if view:
+            self._restore_positions(view)
+        for i in self._diff_files(refresh=not is_new):
             yield i
         focus_pane = self.meta.get('focus_pane', 1)
+        if not is_new and self.cursor.pane is not None:
+            focus_pane = self.cursor.pane
         if self.num_panes < 2 or self._is_blank():
             focus_pane = 0
         self.textview[focus_pane].grab_focus()

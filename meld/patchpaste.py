@@ -342,7 +342,8 @@ class PatchPaster:
         patch, base, is_reverse = self._pending
         self._pending = None
         # Let the comparison finish what it's doing
-        GLib.idle_add(self._show_pending, patch, base, is_reverse)
+        self._doc.scheduler.add_task(
+            lambda: self._show_pending(patch, base, is_reverse))
 
     def _show_pending(
         self, patch: str, base: int, is_reverse: Optional[bool],
@@ -373,6 +374,9 @@ class PatchPaster:
             patch. If None, find out.
         """
         doc = self._doc
+        # After a click on an equation, or reloading the file, we're still at
+        # the same place
+        keep_view = is_reverse is not None
         try:
             content = doc.get_new_format(base)
             try:
@@ -415,7 +419,7 @@ class PatchPaster:
         self._patch = patch
         self._base, self._target = base, target
         self._is_reverse = is_reverse
-        self._load(change, content)
+        self._load(change, content, keep_view)
         self._show_equations(name)
         self._show_messages(session, change, name, is_done=(
             is_reverse and changes[0].status is Status.APPLIED))
@@ -432,7 +436,9 @@ class PatchPaster:
             raise PatchError("The patch doesn’t change anything.")
         return session
 
-    def _load(self, change: FileChange, content: TextFormat) -> None:
+    def _load(
+        self, change: FileChange, content: TextFormat, keep_view: bool,
+    ) -> None:
         """Load the patched version, and keep everything else as it is"""
         doc, base, target = self._doc, self._base, self._target
         name = self.get_name(base)
@@ -468,7 +474,7 @@ class PatchPaster:
         })
         doc.replace_version(
             target, self._gfile,
-            GtkSource.Encoding.get_from_charset(content.charset))
+            GtkSource.Encoding.get_from_charset(content.charset), keep_view)
         doc.filelabel[target].props.custom_label = label
         doc.textbuffer[target].data.label = label
         # Opening another file shouldn't start in the temporary folder

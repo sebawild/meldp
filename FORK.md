@@ -210,6 +210,9 @@ word, too. Open comparisons switch right away.
   else has changed it, also on network drives and in `git mergetool`.
 * If the output of a merge already has something in it that Git hasn't written,
   it goes to the trash before the result replaces it.
+* If someone else changes a file, *Reload* stays at the same place: the cursor,
+  what's on the screen, and synchronization points remain at their lines, even if
+  there are new ones above. Undo still works for the other file.
 * A file that couldn't be loaded completely can't be saved under its name.
   Regular Meld truncates it.
 * With synchronization points, the comparison is always up to date. Regular Meld

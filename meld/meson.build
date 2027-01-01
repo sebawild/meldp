@@ -29,6 +29,7 @@ folders = {
     'patchdialog.py',
     'patchpaste.py',
     'patchview.py',
+    'positions.py',
     'preferences.py',
     'recent.py',
     'refine.py',
