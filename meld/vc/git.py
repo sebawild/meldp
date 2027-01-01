@@ -39,6 +39,8 @@ from meld.conf import _, ngettext
 from . import _vc
 
 NULL_SHA = "0000000000000000000000000000000000000000"
+#: The mode of a file that isn't there
+NO_MODE = "000000"
 
 
 class Vc(_vc.Vc):
@@ -335,7 +337,13 @@ class Vc(_vc.Vc):
             return os.path.abspath(
                 os.path.join(self.location, name))
 
-        if not cached_entries and not entries and os.path.isfile(path):
+        if os.path.isfile(path):
+            # What we knew about a single file, such as that it's staged,
+            # may not be true any more.
+            self._tree_meta_cache.pop(get_real_path(path), None)
+
+        if (not cached_entries and not entries and not unversioned_entries
+                and os.path.isfile(path)):
             # If we're just updating a single file there's a chance that it
             # was it was previously modified, and now has been edited so that
             # it is un-modified.  This will result in an empty 'entries' list,
@@ -358,7 +366,7 @@ class Vc(_vc.Vc):
                 self._tree_cache[path] = state
                 # Git entries can't be MISSING; that's just an unstaged REMOVED
                 self._add_missing_cache_entry(path, state)
-                if old_mode != new_mode:
+                if old_mode != new_mode and NO_MODE not in (old_mode, new_mode):
                     msg = _(
                         "Mode changed from {old_mode} to {new_mode}".format(
                             old_mode=old_mode, new_mode=new_mode))
