@@ -145,6 +145,16 @@ git show some-branch | meldp --patch -  # right out of Git</pre></li>
         decision stay as they are.</li>
     </ol>
     <p class="note">It reads unified diffs, which is what Git and <code>diff -u</code> write.</p>
+    <h3>Right from the clipboard</h3>
+    <p>Somebody has sent you a patch for a file, or you’ve found one on a web page? Copy it, open the file
+      (<code>meldp runs.tex</code>), and press <kbd>Ctrl+Shift+V</kbd>.</p>
+    <figure class="shot">
+      <a href="img/paste.png"><img src="img/paste.png" width="2200" height="800" loading="lazy"
+        alt="Two panes with “runs.tex — with the patch” on the left and the file itself on the right. Two lines are different. Above, there are two equations: “new version = runs.tex + patch” is selected, the other one is “old version + patch = runs.tex”."></a>
+      <figcaption>Take over what you like with <kbd>Alt+Right</kbd>. Your file only changes when you save it.</figcaption>
+    </figure>
+    <p>The file may have another name than in the patch. And if it already has the changes, meldp notices that, and
+      shows the old version instead. The equations above say which one you see; click on the other one to switch.</p>
     <h3>And the other way round</h3>
     <p>With <em>Save as Patch…</em>, meldp makes a patch from two files, from two folders, or from your changes in Git.
       Which direction does it need? Click on the equation that you want.</p>
