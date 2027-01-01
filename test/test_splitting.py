@@ -14,7 +14,7 @@ class Texts:
 
     def __init__(self, *texts):
         from meld.meldbuffer import MeldBuffer
-        from meld.splitting import ChangeSplitter
+        from meld.splitting import Anchor, ChangeSplitter
 
         with mock.patch("meld.meldbuffer.bind_settings", mock.DEFAULT):
             self.buffers = [MeldBuffer() for _ in range(2)]
@@ -23,7 +23,8 @@ class Texts:
         self.points = []
         self.undo = UndoSequence(self.buffers)
         self.splits = ChangeSplitter(
-            self.buffers, self.undo, lambda: self.points)
+            self.buffers, self.undo,
+            lambda: [(marks, Anchor.Line) for marks in self.points])
         self.differ = Differ()
         self.differ.splitter = self.splits.split_chunks
         self.update()
@@ -61,6 +62,9 @@ class Texts:
             lambda *args: FileDiff._before_exchange(filediff, *args))
         filediff._keep_positions = (
             lambda *args: FileDiff._keep_positions(filediff, *args))
+        filediff._get_range = (
+            lambda *args: FileDiff._get_range(filediff, *args))
+        filediff._conflicts = []
         chunk = self.differ.get_chunk(index, src, 1 - src)
         FileDiff.replace_chunk(filediff, src, 1 - src, chunk)
         self.update()
@@ -220,3 +224,50 @@ def test_synchronization_points_stay_with_their_lines():
     assert [
         buf.get_iter_at_mark(mark).get_line()
         for buf, mark in zip(t.buffers, line_z)] == [3, 3]
+
+
+@pytest.mark.parametrize("src, dst, expected", [
+    # Text that doesn't change has fixed positions. This one is copied from
+    # the middle of one place to the middle of the other.
+    (0, 1, 4), (2, 1, 1),
+])
+def test_positions_in_texts_that_do_not_change(src, dst, expected):
+    from meld.meldbuffer import MeldBuffer
+    from meld.splitting import Anchor, ChangeSplitter
+
+    with mock.patch("meld.meldbuffer.bind_settings", mock.DEFAULT):
+        buffers = [MeldBuffer() for _ in range(3)]
+    for buf, text in zip(buffers, ("12345678", "abcdef", "ABCDEF")):
+        buf.set_text(text)
+    middle = buffers[1]
+    mark = middle.create_mark(None, middle.get_iter_at_offset(3), True)
+    positions = [((5, mark, 2), Anchor.Character)]
+    splits = ChangeSplitter(buffers, UndoSequence(buffers), lambda: positions)
+    after = splits.before_exchange(src, dst, (2, 7), (1, 5))
+    middle.delete(*map(middle.get_iter_at_offset, (1, 5)))
+    middle.insert(middle.get_iter_at_offset(1), "34567")
+    after(1, 6)
+    assert middle.get_iter_at_mark(mark).get_offset() == expected
+
+
+def test_position_at_the_end_of_the_last_line():
+    """New lines after it come with a line break that belongs to them"""
+    from meld.meldbuffer import MeldBuffer
+    from meld.splitting import Anchor, ChangeSplitter
+
+    with mock.patch("meld.meldbuffer.bind_settings", mock.DEFAULT):
+        buffers = [MeldBuffer() for _ in range(2)]
+    for buf, text in zip(buffers, ("a\nnew", "a")):
+        buf.set_text(text)
+    marks = [
+        buffers[1].create_mark(None, buffers[1].get_end_iter(), is_start)
+        for is_start in (True, False)]
+    positions = [
+        ((1, marks[0]), Anchor.LineEnd), ((5, marks[1]), Anchor.Character)]
+    splits = ChangeSplitter(buffers, UndoSequence(buffers), lambda: positions)
+    after = splits.before_exchange(0, 1, (2, 5), (1, 1))
+    end = buffers[1].insert_at_line(1, "new")
+    after(2, end.get_offset())
+    assert [
+        buffers[1].get_iter_at_mark(mark).get_offset() for mark in marks
+    ] == [1, 5]

@@ -322,6 +322,13 @@
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
+                <property name="action-name">view.file-finish-conflict</property>
+                <property name="title" translatable="yes" context="shortcut window">Mark conflict as done</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
                 <property name="action-name">view.file-push-left</property>
                 <property name="title" translatable="yes" context="shortcut window">Push change to left</property>
               </object>

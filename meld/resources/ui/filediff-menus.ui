@@ -62,6 +62,11 @@
         <attribute name="label" translatable="yes">_Join Change Again</attribute>
         <attribute name="action">view.join-change</attribute>
       </item>
+      <item>
+        <attribute name="label" translatable="yes">Mark Conflict as _Done</attribute>
+        <attribute name="action">view.file-finish-conflict</attribute>
+        <attribute name="hidden-when">action-disabled</attribute>
+      </item>
     </section>
     <section>
       <attribute name="id">file-section</attribute>

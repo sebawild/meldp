@@ -38,6 +38,7 @@ VIEW_ACCELERATORS: Dict[str, Union[str, Sequence[str]]] = {
     # File comparison actions
     'view.file-previous-conflict': '<Primary>J',
     'view.file-next-conflict': '<Primary>K',
+    'view.file-finish-conflict': '<Alt>D',
     'view.file-push-left': '<Alt>Left',
     'view.file-push-right': '<Alt>Right',
     'view.file-pull-left': '<Alt><shift>Right',

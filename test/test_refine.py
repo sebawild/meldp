@@ -107,6 +107,14 @@ def test_map_lines_keeps_what_is_unclear():
     assert map_lines(a, b, 2, 4) == (2, 3)
 
 
+def test_map_lines_by_position():
+    a, b = split("x = 1\nfoo\nbar\ny = 2"), split("w\nx = 2\nbaz\nqux\ny = 3")
+    assert map_lines(a, b, 1, 2) == (2, 3)
+    assert map_lines(a, b, 2, 3) == (3, 4)
+    assert map_lines(a, b, 0, 2) == (1, 3)
+    assert map_lines(b, a, 3, 5) == (2, 4)
+
+
 TIKZ = r"\draw (0,0) -- (1,1) node {a};", r"\draw (0,0) -- (2,1) -- (3,3) node {b};"
 
 
@@ -221,9 +229,33 @@ def test_large_texts():
     assert map_lines(many, [*many, "x"], 10, 20) == (10, 20)
 
 
+@pytest.mark.parametrize("a, b, selected, source, target", [
+    # Without the blank, this would become "the longruns"
+    ("Sort the long runs", "Sort the runs", "long", "long ", ""),
+    ("Sort the runs here", "Sort the runs", "here", " here", ""),
+    ("Sort the long runs", "Sort the runs", "the long", "the long ", "the "),
+    ("Sort the very long runs", "Sort the runs", "very", "very", ""),
+    ("one.\nnew\ntwo", "one.\ntwo", "new", "new\n", ""),
+])
+def test_map_words_takes_blanks_around_new_words(
+        a, b, selected, source, target):
+    start = a.index(selected)
+    piece = map_words(a, b, start, start + len(selected))
+    assert a[piece.start_a:piece.end_a] == source
+    assert b[piece.start_b:piece.end_b] == target
+
+
+def test_map_words_after_a_line_break():
+    """Equal text has an exact counterpart, whatever it starts with"""
+    a = "one left\ntwo left\nthree left\n"
+    b = "one old\ntwo old\nthree old\n"
+    piece = map_words(a, b, a.index("two"), a.rindex(" left"))
+    assert b[piece.start_b:piece.end_b] == "two old\nthree"
+
+
 def test_map_words_inserts():
     a, b = "one, two, three", "one, three"
-    assert map_words(a, b, 5, 9) == Piece(5, 9, 5, 5)
+    assert map_words(a, b, 5, 9) == Piece(5, 10, 5, 5)
 
 
 @pytest.mark.parametrize("text, first", [

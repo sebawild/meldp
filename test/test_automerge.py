@@ -1,6 +1,7 @@
 
 import random
 import subprocess
+from unittest import mock
 
 import pytest
 
@@ -224,3 +225,80 @@ def test_undecided(tmp_path, options):
     assert not automerge.is_undecided(
         content[:start] + b"a1\nb\n" + content[end:], *versions)
     assert not automerge.is_undecided(left, *versions)
+
+
+class Result:
+    """The result of a merge, with its conflicts, but without any widgets"""
+
+    def __init__(self, left, base, right):
+        from meld.meldbuffer import MeldBuffer
+
+        with mock.patch("meld.meldbuffer.bind_settings", mock.DEFAULT):
+            self.buffer = MeldBuffer()
+        merge = automerge.merge(*(
+            TextFormat(text.encode()) for text in (left, base, right)))
+        self.buffer.set_text(merge.format.text)
+        self.states = [
+            automerge.ConflictState(conflict, *(
+                self.buffer.create_mark(
+                    None, self.buffer.get_iter_at_offset(offset), is_start)
+                for offset, is_start in (
+                    (conflict.start, True), (conflict.end, False))))
+            for conflict in merge.conflicts]
+
+    def replace(self, old, new):
+        start = self.buffer.get_start_iter().forward_search(old, 0, None)[0]
+        end = start.copy()
+        end.forward_chars(len(old))
+        self.buffer.delete(start, end)
+        self.buffer.insert(start, new)
+
+    @property
+    def open_conflicts(self):
+        return [
+            conflict.lines
+            for conflict in automerge.find_open_conflicts(self.states)]
+
+
+TWO_CONFLICTS = (
+    "a1\na2\nx\ny\nz\nb1\nend\n", "A1\nA2\nx\ny\nz\nB1\nend\n",
+    "aa1\naa2\nx\ny\nz\nbb1\nend\n")
+
+
+@pytest.mark.parametrize("new, is_partial, is_open", [
+    ("A1\nA2", False, True),
+    # A complete version is a decision, and so is anything typed
+    ("a1\na2", False, False), ("aa1\naa2", False, False),
+    ("a1\nA2", False, False),
+    # But a part of a version isn't
+    ("a1\nA2", True, True), ("a1\naa2", True, True), ("", True, True),
+    ("a1\na2", True, False),
+    # The kind of line break doesn't matter
+    ("a1\r\nA2", True, True), ("a1\r\na2", True, False),
+])
+def test_partly_decided_conflict(new, is_partial, is_open):
+    result = Result(*TWO_CONFLICTS)
+    assert result.open_conflicts == [
+        ((0, 2), (0, 2), (0, 2)), ((5, 6), (5, 6), (5, 6))]
+    state = result.states[0]
+    result.replace("A1\nA2", new)
+    state.is_partial = is_partial
+    assert state.is_open == is_open
+    assert len(result.open_conflicts) == 1 + is_open
+
+    action = automerge.DecisionAction(state)
+    assert action.redo() == [action] and not state.is_open
+    assert action.undo() == [action] and state.is_open == is_open
+
+
+def test_conflicts_on_the_same_line_are_one():
+    """Conflicts can't overlap in the comparison"""
+    result = Result(*TWO_CONFLICTS)
+    for state in result.states:
+        state.is_partial = True
+    assert result.open_conflicts == [
+        ((0, 2), (0, 2), (0, 2)), ((5, 6), (5, 6), (5, 6))]
+    result.replace("A1\nA2\nx\ny\nz\nB1", "new\ntext")
+    assert result.open_conflicts == [((0, 2), (0, 6), (0, 6))]
+    result.states[0].is_done = True
+    assert result.open_conflicts == [((0, 2), (5, 6), (5, 6))]

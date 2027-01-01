@@ -89,7 +89,13 @@ from before both changes in the middle.
 * To keep both, take one, and then add the other one below it: Alt+; for the
   right version, Alt+' for the left one. With the mouse, that's Ctrl+click on
   its arrow.
+* To take just a part of a version, select it first. The text that it's going to
+  replace turns orange. Such a conflict stays red, as there's probably more to do,
+  until you press **Alt+D** to mark it as done.
 * Or edit the text in the middle.
+
+Alt+D is also for conflicts where the text from before both changes should stay.
+Ctrl+Z takes it back.
 
 What counts as a conflict is up to Git, and that includes changes to lines next
 to each other. The message at the top tells how many conflicts are left. If you
@@ -102,18 +108,19 @@ version in the middle instead.
 
 ## Parts of a change
 
-An orange box shows which change is next. When comparing two files, there are two
-ways to copy just a part of it.
+An orange box shows which change is next. There are two ways to copy just a part
+of it.
 
 **Select it.** With selected text, Alt+Left and Alt+Right copy just that, whether
 it's half a sentence or several pages with many changes. Meld looks for the
 counterpart, and marks it in orange right away; what has really changed has a
 deeper color there, and a line below it in the selection. If that isn't the right
 counterpart, select something there, too. Lines that have none are added, and
-don't replace anything.
+don't replace anything. Ctrl+A is for the whole file. In comparisons of three
+files and in merges, you can select text in any of them.
 
-**Split the change.** This is for going through a file change by change, without
-stopping for the mouse:
+**Split the change.** This is for going through two files change by change,
+without stopping for the mouse:
 
 * **Alt+S** splits the current change, and goes to the first part. Repeat this
   for smaller ones: fewer lines, blocks within a line, single words. New lines
@@ -131,8 +138,6 @@ Everything else works as always: Alt+Down and Alt+Up go to the next and the
 previous part, Alt+Left and Alt+Right copy it. Alt+Page Down and Alt+Page Up move
 the cursor to the other side, to the same part. Other changes stay as they are,
 and undo also brings back the parts.
-
-Merges of three files always copy complete changes.
 
 ## Folders
 

@@ -85,7 +85,7 @@ You can also select some text and copy it with
 <keyseq><key>Alt</key><key>Left</key></keyseq> or
 <keyseq><key>Alt</key><key>Right</key></keyseq>. <app>Meld</app> marks the text
 on the other side that is going to be replaced. To replace something else, select
-it as well.
+it as well. This is also possible with three files.
 </p>
 
 </section>

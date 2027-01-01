@@ -287,9 +287,10 @@ def map_lines(
 ) -> Tuple[int, int]:
     """Find the lines in `b` that some lines in `a` are another version of
 
-    Lines without a counterpart only count as such if the selection has all of
-    the lines around them that don't have one either. So nothing gets replaced
-    that the selection may have nothing to do with.
+    Where there are no similar lines, it's line by line if both sides have
+    equally many of them. Otherwise, these lines only count as versions of each
+    other if all of them are selected. So nothing gets replaced that the
+    selection may have nothing to do with.
     """
     if len(a) * len(b) > MAX_PAIRS:
         first = map_line(a, b, start)
@@ -299,7 +300,11 @@ def map_lines(
     for (i, j), (next_i, next_j) in zip(pairs, pairs[1:]):
         if i >= 0:
             segments.append(Piece(i, i + 1, j, j + 1))
-        if next_i > i + 1 or next_j > j + 1:
+        if next_i - i == next_j - j:
+            segments += (
+                Piece(x, x + 1, x, x + 1).shift(0, j - i)
+                for x in range(i + 1, next_i))
+        else:
             segments.append(Piece(i + 1, next_i, j + 1, next_j))
     return _map_range(segments, start, end)
 
@@ -487,7 +492,9 @@ def map_words(
     """Find the counterpart of some text, and include complete words"""
     segments: List[Piece] = []
     for is_equal, piece in _compare_words(a, b):
-        if is_equal and a[piece.start_a] not in "\r\n":
+        # Just line breaks of different kinds are equal without being the same
+        if is_equal and (
+                piece.end_a - piece.start_a == piece.end_b - piece.start_b):
             # Each character has a counterpart of its own. That's too many
             # pieces to list, but we only need to know those at both ends.
             marks = sorted({
@@ -500,9 +507,11 @@ def map_words(
             continue
         segments.append(piece)
         text = a[piece.start_a:piece.end_a]
-        if (
-            len(WORD.findall(text)) == 1 and not re.search(r"\s", text)
-            and piece.start_a < end and start < piece.end_a
+        selected = a[max(start, piece.start_a):min(end, piece.end_a)].strip()
+        if selected and (
+            # The blanks around new words have to come along
+            selected == text.strip()
+            or len(WORD.findall(text)) == 1 and not re.search(r"\s", text)
         ):
             start, end = min(start, piece.start_a), max(end, piece.end_a)
     return Piece(start, end, *_map_range(segments, start, end))

@@ -33,4 +33,14 @@ to <file>.git/gitconfig</file>. See the <app>git mergetool</app> manual for
 details.
 </p>
 
+<p>
+<app>Meld</app> starts with everything in place that isn't a conflict. Press
+<keyseq><key>Ctrl</key><key>K</key></keyseq> to go to the next conflict, and
+<keyseq><key>Alt</key><key>Right</key></keyseq> or
+<keyseq><key>Alt</key><key>Left</key></keyseq> to take the version from the left
+or from the right. If you only want a part of it, select that before. The
+conflict then stays on the list until you press
+<keyseq><key>Alt</key><key>D</key></keyseq> to mark it as done.
+</p>
+
 </page>

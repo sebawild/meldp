@@ -22,7 +22,8 @@ do the same merge here, based on the differences that Git finds, and only use
 it if the result is the same.
 
 A conflict starts with the text from before both changes. It's open until the
-user takes over one of the versions, or changes something there.
+user takes over one of the versions, or changes something there. After copying
+just a part of a version, it stays open until the user says that it's done.
 """
 
 import os
@@ -30,9 +31,18 @@ import re
 import subprocess
 import tempfile
 from dataclasses import dataclass
-from typing import Callable, Iterator, List, Optional, Sequence, Tuple, Union
+from typing import (
+    Callable,
+    Iterable,
+    Iterator,
+    List,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
 
-from gi.repository import GLib
+from gi.repository import GLib, Gtk
 
 from meld.conf import _
 from meld.matchers.diffutil import Differ
@@ -70,6 +80,16 @@ class Conflict:
     left: Range
     right: Range
 
+    @property
+    def is_after_end(self) -> bool:
+        """Whether this is about new lines after the last one
+
+        There's nothing in the result there, not even a line. So it starts at
+        the end of the last one, and whatever gets there has a line break
+        before it.
+        """
+        return self.reaches_end and not self.before
+
     def split(
         self, text: str, starts_line: bool, is_end: bool,
     ) -> Tuple[int, List[str]]:
@@ -84,19 +104,104 @@ class Conflict:
         if not self.reaches_end and not (is_end and lines[-1]):
             # This part belongs to the line after it
             lines.pop()
-        # There's nothing after the last line, so whatever gets there starts
-        # with a new line
-        is_after_end = self.reaches_end and not self.before
-        first = int(is_after_end or not starts_line)
+        first = int(self.is_after_end or not starts_line)
         return first, lines[first:]
 
-    def is_open(self, lines: List[str]) -> bool:
-        """Whether there's no decision yet, with these lines in the result"""
+    def is_open(self, lines: List[str], is_partial: bool = False) -> bool:
+        """Whether there's no decision yet, with these lines in the result
+
+        :param is_partial: Whether that's just a part of a version so far
+        """
         if lines == self.before:
             return True
+        # Another kind of line break can be all that's different
+        lines = [line.removesuffix("\r") for line in lines]
+        if lines in self.versions:
+            return False
         # Empty lines before or after it may have nothing to do with it
-        return lines not in self.versions and (
-            _strip(lines) == _strip(self.before))
+        return is_partial or _strip(lines) == _strip(self.before)
+
+
+@dataclass(eq=False)
+class ConflictState:
+    """What has happened to a conflict so far"""
+
+    conflict: Conflict
+    #: Where it is now in the result
+    start: Gtk.TextMark
+    end: Gtk.TextMark
+    #: Whether the user has copied just a part of a version there
+    is_partial: bool = False
+    #: Whether the user has said so
+    is_done: bool = False
+
+    def find_lines(self) -> Tuple[Range, List[str]]:
+        """Get its lines in the result, and what's there"""
+        buf = self.start.get_buffer()
+        start, end = (
+            buf.get_iter_at_mark(mark) for mark in (self.start, self.end))
+        first, lines = self.conflict.split(
+            buf.get_text(start, end, False), start.starts_line(), end.is_end())
+        first += start.get_line()
+        return (first, first + len(lines)), lines
+
+    @property
+    def is_open(self) -> bool:
+        return not self.is_done and self.conflict.is_open(
+            self.find_lines()[1], self.is_partial)
+
+
+@dataclass
+class OpenConflict:
+    """One or several conflicts that the user has yet to decide on"""
+
+    states: List[ConflictState]
+    #: Its lines in the result, and in the two versions
+    lines: ConflictLines
+
+    @property
+    def is_partial(self) -> bool:
+        return any(state.is_partial for state in self.states)
+
+
+def find_open_conflicts(states: Iterable[ConflictState]) -> List[OpenConflict]:
+    """Get all open conflicts, from top to bottom
+
+    If the user replaces what's between two of them, then they can end up on
+    the same line. They're a single one in that case.
+    """
+    result: List[OpenConflict] = []
+    for state in states:
+        if not state.is_open:
+            continue
+        lines = (
+            state.find_lines()[0], state.conflict.left, state.conflict.right)
+        if result:
+            (start, end), *_sides = result[-1].lines
+            if lines[0][0] < end or lines[0][0] == start:
+                result[-1].states.append(state)
+                result[-1].lines = tuple(
+                    (first[0], last[1])
+                    for first, last in zip(result[-1].lines, lines))
+                continue
+        result.append(OpenConflict([state], lines))
+    return result
+
+
+class DecisionAction:
+    """The user has marked a conflict as done. This can be undone."""
+
+    def __init__(self, state: ConflictState) -> None:
+        self.state = state
+        self.buffer = state.start.get_buffer()
+
+    def undo(self) -> List["DecisionAction"]:
+        self.state.is_done = False
+        return [self]
+
+    def redo(self) -> List["DecisionAction"]:
+        self.state.is_done = True
+        return [self]
 
 
 @dataclass(frozen=True)
@@ -452,9 +557,10 @@ class MergeDiffer(Differ):
         blocks: List[List[DiffChunk]] = [[], []]
         for middle, *sides in self.find_conflicts():
             for i, side in enumerate(sides):
-                if middle[1] == self.seqlength[1]:
+                if middle[1] == self.seqlength[1] and (
+                        texts[2 * i][:2] == [""]):
                     # An empty file has one line on the screen
-                    side = side[0], self.seqlength[2 * i]
+                    side = 0, 1
                 blocks[i].append(DiffChunk("conflict", *middle, *side))
         seqs = [
             self._align(seq, blocks[i], texts[1], texts[2 * i])

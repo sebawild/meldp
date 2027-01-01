@@ -19,8 +19,19 @@ new text a mark at the same place should be. Here we do know that, and we also
 remember it for when this gets undone.
 """
 
+import enum
 import itertools
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
 
 from gi.repository import Gtk
 
@@ -40,6 +51,18 @@ from meld.undo import UndoSequence
 MarkPair = Tuple[Gtk.TextMark, Gtk.TextMark]
 #: The start and the end of something
 Area = Tuple[MarkPair, MarkPair]
+#: If a text can't change, the number of a character is enough
+Position = Union[Gtk.TextMark, int]
+
+
+class Anchor(enum.Enum):
+    """What a position stands for"""
+
+    Character = "character"
+    #: The line that it's in
+    Line = "line"
+    #: The end of a line, before the line break
+    LineEnd = "line-end"
 
 
 def make_chunk(start_a: int, end_a: int, start_b: int, end_b: int) -> DiffChunk:
@@ -63,15 +86,16 @@ class ChangeSplitter:
 
     def __init__(
         self, buffers: Sequence[MeldBuffer], undosequence: UndoSequence,
-        get_other_marks: Callable[[], Iterable[Sequence[Gtk.TextMark]]],
+        get_other_positions: Callable[
+            [], Iterable[Tuple[Sequence[Position], Anchor]]],
     ):
         """
-        :param get_other_marks: Gives other positions that have to be kept in
-            the same way, each of them with one mark for every text
+        :param get_other_positions: Gives others that have to be kept in the
+            same way, each of them with one position for every text
         """
         self.buffers = buffers
         self._undosequence = undosequence
-        self._get_other_marks = get_other_marks
+        self._get_other_positions = get_other_positions
         self._line_cuts: List[MarkPair] = []
         self._word_cuts: List[MarkPair] = []
         #: Start and end of the lines that are split into blocks of words
@@ -95,10 +119,12 @@ class ChangeSplitter:
 
     # Positions
 
-    def _get_offset(self, mark: Gtk.TextMark, is_line: bool = False) -> int:
+    def _get_offset(self, mark: Position, is_line: bool = False) -> int:
         """
         :param is_line: Whether the mark stands for the line that it's in
         """
+        if isinstance(mark, int):
+            return mark
         it = mark.get_buffer().get_iter_at_mark(mark)
         if is_line:
             it.set_line_offset(0)
@@ -122,15 +148,19 @@ class ChangeSplitter:
         (start_a, start_b), (end_a, end_b) = map(self._get_offsets, area)
         return Piece(start_a, end_a, start_b, end_b)
 
-    def get_offsets(self, lines: Piece) -> Piece:
-        """Turn lines into characters"""
+    def get_offsets(self, lines: Piece, pair: int = 0) -> Piece:
+        """Turn lines into characters
+
+        :param pair: The first one of the two texts
+        """
         return Piece(*(
-            self.buffers[i // 2].get_iter_at_line_or_eof(line).get_offset()
+            self.buffers[pair + i // 2].get_iter_at_line_or_eof(
+                line).get_offset()
             for i, line in enumerate(lines)))
 
-    def get_text(self, pane: int, piece: Piece) -> str:
-        buf = self.buffers[pane]
-        start, end = piece.get_range(pane)
+    def get_text(self, side: int, piece: Piece, pair: int = 0) -> str:
+        buf = self.buffers[pair + side]
+        start, end = piece.get_range(side)
         return buf.get_text(
             buf.get_iter_at_offset(start), buf.get_iter_at_offset(end), False)
 
@@ -355,16 +385,18 @@ class ChangeSplitter:
         buf = self.buffers[dst]
         count = buf.get_char_count()
         positions = []
-        for marks, is_line in (
-                *((marks, False) for marks in self._get_own_marks()),
-                *((marks, True) for marks in self._get_other_marks())):
-            if max(src, dst) >= len(marks):
+        for marks, anchor in (
+                *((marks, Anchor.Character) for marks in self._get_own_marks()),
+                *self._get_other_positions()):
+            if max(src, dst) >= len(marks) or isinstance(marks[dst], int):
                 continue
             source, target = (
-                self._get_offset(marks[pane], is_line) for pane in (src, dst))
+                self._get_offset(marks[pane], anchor is Anchor.Line)
+                for pane in (src, dst))
             base, offset = "", 0
             if source <= src_range[0] and target <= dst_range[0]:
-                if target == dst_range[0]:
+                if target == dst_range[0] and not (
+                        anchor is Anchor.LineEnd and source < src_range[0]):
                     base = "start"
                 else:
                     offset = target
@@ -405,11 +437,14 @@ class ChangeSplitter:
 
         :param context: Something else to remember for this state
         """
+        all_marks = [
+            *self._get_own_marks(),
+            *(marks for marks, _anchor in self._get_other_positions())]
         self._history[self._undosequence.next_redo] = (
             self._get_last_action(), [
                 (mark, self._get_offset(mark))
-                for marks in (*self._get_own_marks(), *self._get_other_marks())
-                for mark in marks], context)
+                for marks in all_marks for mark in marks
+                if not isinstance(mark, int)], context)
 
     def restore(self) -> Any:
         """Go back to the positions that we had for this state of the texts
