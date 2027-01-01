@@ -159,12 +159,11 @@ git show some-branch | meldp --patch -  # right out of Git</pre></li>
   <section id="parts">
     <h2>Copy just the part you want</h2>
     <p>An orange box shows which change is next, and <kbd>Alt+Right</kbd> or <kbd>Alt+Left</kbd> copies it. But what if
-      you’d like only a part of it, or many changes at once? When comparing two files, there are two ways to do
-      that.</p>
+      you’d like only a part of it, or many changes at once? There are two ways to do that.</p>
     <h3>Select it</h3>
     <p>Select some text, and meldp marks its counterpart in the other file while you do. It can be half a sentence, or
       several pages with many changes. The same keys now copy just that. If you’d rather replace something else, select
-      that on the other side, too.</p>
+      that on the other side, too. This also works with three files.</p>
     <figure class="shot">
       <a href="img/selection.png"><img src="img/selection.png" width="2000" height="860" loading="lazy"
         alt="Two versions of a text side by side. On the left, seven lines are selected, starting and ending in the middle of a line. On the right, the text that belongs to them is orange, and the changed words in it have a deeper orange."></a>
@@ -172,7 +171,7 @@ git show some-branch | meldp --patch -  # right out of Git</pre></li>
         underlined in the selection.</figcaption>
     </figure>
     <h3>Or split the change</h3>
-    <p>This one is for the keyboard. You go through a file, <kbd>Alt+Down</kbd>, <kbd>Alt+Right</kbd>,
+    <p>This one is for the keyboard, and for comparing two files. You go through a file, <kbd>Alt+Down</kbd>, <kbd>Alt+Right</kbd>,
       <kbd>Alt+Down</kbd>, and then there’s a change that’s only half right:</p>
     <dl class="keys">
       <dt><kbd>Alt+S</kbd></dt><dd>splits it in two, and takes you to the first part. Press it again for smaller ones: fewer
@@ -207,6 +206,17 @@ git show some-branch | meldp --patch -  # right out of Git</pre></li>
       <dt><kbd>Alt+Right</kbd> <kbd>Alt+Left</kbd></dt><dd>take the version from the left, or the one from the right.</dd>
       <dt><kbd>Alt+'</kbd> <kbd>Alt+;</kbd></dt><dd>if you want both: add the one from the left, or the one from the right, below that.</dd>
     </dl>
+    <h3>Some of this, some of that</h3>
+    <p>What if the left version starts better, and the right one ends better? Select what you want on either side. The
+      text in the middle that it’s going to replace turns orange, and the same keys copy just that.</p>
+    <figure class="shot">
+      <a href="img/merge-part.png"><img src="img/merge-part.png" width="2400" height="880" loading="lazy"
+        alt="A merge with one conflict of three lines. The first two lines in the middle are from the left version. On the right, the third line is selected, and the third line in the middle has an orange box. A message says that one conflict is left, and that Alt+D marks a conflict as done."></a>
+      <figcaption>Two lines are from the left already. <kbd>Alt+Left</kbd> takes the last one from the right, and
+        <kbd>Alt+D</kbd> is for saying that you’re happy with the result.</figcaption>
+    </figure>
+    <p>After that, the conflict stays red and on the list, as you may not be finished with it.
+      <kbd>Alt+D</kbd> marks it as done. The same key is for keeping the text from before both changes.</p>
     <p>You can also just edit the text in the middle. If you save while there are still conflicts, meldp asks first,
       because Git takes a saved file for a finished one.</p>
   </section>
