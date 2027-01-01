@@ -1,5 +1,6 @@
 
 import random
+import time
 
 import pytest
 
@@ -9,6 +10,7 @@ from meld.refine import (
     find_line_cut,
     find_text_cut,
     find_words,
+    group_words,
     map_line,
     map_lines,
     map_words,
@@ -140,6 +142,59 @@ def test_words_with_different_line_breaks(a, b):
         rest = map_words(a, b, start, len(a))
         assert b[:rest.start_b].split() == (
             b.split()[:len(a[:rest.start_a].split())])
+
+
+@pytest.mark.parametrize("a, b, blocks", [
+    # These are close to each other
+    ("$G\\gets{}$Contract($G$, $e$).", "$G\\gets{}$Contract$(G,e)$.",
+     [("($G$, $e$)", "$(G,e)$")]),
+    ("from left to right", "from right to left",
+     [("left to right", "right to left")]),
+    ("at (0,0)", "at (1,1)", [("0,0", "1,1")]),
+    ("a new, fast way", "an old, slow way", [("a new, fast", "an old, slow")]),
+    # These aren't
+    ("(0,0) -- (1,1)", "(0,1) -- (2,1)", [("0", "1"), ("1", "2")]),
+    ("Runs are reversed.", "Runs get reversed in place.",
+     [("are", "get"), ("", " in place")]),
+    # Nothing ends between two brackets
+    ("Let $V=\\{u,v\\}$ with cost $c(e)$", "Let $G=(\\{u,v\\},E')$ with cost $c'(e)$",
+     [("V=\\{u,v\\}", "G=(\\{u,v\\},E')"), ("", "'")]),
+    ("it is always stable", "it is \\emph{always} stable",
+     [("always", "\\emph{always}")]),
+    ("it is $always$ stable", "it is always stable", [("$always$", "always")]),
+    ("as **always** and even now", "as always and even then",
+     [("**always**", "always"), ("now", "then")]),
+    ("see `merge_runs` and x*y", "see merge_runs and x*z",
+     [("`merge_runs`", "merge_runs"), ("y", "z")]),
+    # Half-open intervals, and escaped characters
+    ("$[0,1]$ or always $[2,3]$", "$[0,1)$ or always $[2,4]$",
+     [("]", ")"), ("3", "4")]),
+    ("one \\$ for always more", "one for always more \\$",
+     [("\\$ ", ""), ("", " \\$")]),
+    # Nothing goes on in the next line
+    ("(one more\ntwo", "one more\n)two", [("(", ""), ("", ")")]),
+    ("one x\ntwo", "1 x\n2", [("one", "1"), ("two", "2")]),
+])
+def test_group_words(a, b, blocks):
+    words = find_words(a, b)
+    groups = group_words(a, b, tuple(words))
+    assert [
+        (a[p.start_a:p.end_a], b[p.start_b:p.end_b]) for p in groups] == blocks
+    # Nothing gets lost, and it's possible to go on with the words
+    for word in words:
+        assert sum(word.is_in(group) for group in groups) == 1
+
+
+def test_grouping_many_words():
+    """This has to be fast enough for doing it after each key"""
+    part = "( x y z and some more words "
+    a = part * 2000
+    b = a.replace("(", "[")
+    words = tuple(
+        Piece(i, i + 1, i, i + 1) for i in range(0, len(a), len(part)))
+    start = time.monotonic()
+    assert group_words(a, b, words) == list(words)
+    assert time.monotonic() - start < 2
 
 
 def test_large_texts():

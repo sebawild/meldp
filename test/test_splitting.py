@@ -123,18 +123,74 @@ def test_undo_brings_cuts_back():
     assert t.changes == before
 
 
+def get_words(t, chunk):
+    return [
+        tuple(t.splits.get_text(pane, p) for pane in range(2))
+        for p in t.splits.get_words(chunk)]
+
+
+LINES = (
+    r"$G=(V,E) := {}$Contract($G$, $e$).", r"$G\gets{}$Contract$(G,e)$.")
+
+
 def test_words():
-    t = Texts("a\nsort the runs, all\nz", "a\nfind the runs, both\nz")
+    """From lines to blocks and words, and back again"""
+    t = Texts(*(f"a\n{line}\nz" for line in LINES))
     chunk = DiffChunk("replace", 1, 2, 1, 2)
     assert not t.splits.has_words(chunk)
     assert t.splits.split_into_words(chunk)
     assert t.splits.has_words(chunk)
-    assert [
-        tuple(t.splits.get_text(pane, p) for pane in range(2))
-        for p in t.splits.get_words(chunk)] == [("sort", "find"), ("all", "both")]
+    blocks = [(r"=(V,E) := ", r"\gets"), ("($G$, $e$)", "$(G,e)$")]
+    assert get_words(t, chunk) == blocks
+
+    # Just the second block gets split
+    first, second = t.splits.get_words(chunk)
+    assert not t.splits.split_words(chunk, first)
+    assert t.splits.split_words(chunk, second)
+    words = get_words(t, chunk)
+    assert words[0] == blocks[0]
+    assert len(words) > 3
+
+    assert t.splits.join_words(chunk, first) is None
+    last = t.splits.get_words(chunk)[-1]
+    assert t.splits.join_words(chunk, last) == second
+    assert get_words(t, chunk) == blocks
+    assert t.splits.join_words(chunk, second) is None
+
     assert t.splits.join(chunk, chunk)
     assert not t.splits.has_words(chunk)
     assert not t.splits.join(chunk, chunk)
+
+
+def test_block_that_is_a_whole_line():
+    """This doesn't count as a level of its own"""
+    t = Texts("a\nx, y\nz", "a\nu, v\nz")
+    chunk = DiffChunk("replace", 1, 2, 1, 2)
+    assert t.splits.split_into_words(chunk)
+    assert get_words(t, chunk) == [("x", "u"), ("y", "v")]
+    assert t.splits.join_words(chunk, t.splits.get_words(chunk)[0]) is None
+    assert t.splits.join(chunk, chunk)
+    assert not t.splits.has_words(chunk)
+
+    t = Texts("a\nx\nz", "a\nu\nz")
+    assert not t.splits.split_into_words(chunk)
+
+
+def test_single_block_in_a_line():
+    """It's the only change, but still good to see before copying it"""
+    t = Texts("a\nOne. Two.\nz", "a\nOne. New one. And another. Two.\nz")
+    chunk = DiffChunk("replace", 1, 2, 1, 2)
+    assert t.splits.split_into_words(chunk)
+    (new, ) = get_words(t, chunk)
+    assert new[0] == "" and new[1].strip() == "New one. And another."
+    assert t.splits.split_words(chunk, t.splits.get_words(chunk)[0])
+    words = t.splits.get_words(chunk)
+    assert len(words) == 2
+    assert t.splits.split_words(chunk, words[1])
+    assert len(t.splits.get_words(chunk)) == 3
+    block = t.splits.join_words(chunk, words[0])
+    assert get_words(t, chunk) == [new]
+    assert [block] == t.splits.get_words(chunk)
 
 
 @pytest.mark.parametrize("text, parts", [
@@ -149,10 +205,9 @@ def test_words_in_new_lines(text, parts):
     assert t.splits.split_into_words(chunk) == bool(parts)
     assert t.splits.has_words(chunk) == bool(parts)
     if parts:
-        assert [
-            t.splits.get_text(0, p) for p in t.splits.get_words(chunk)] == parts
+        assert get_words(t, chunk) == [(part, "") for part in parts]
         # A word doesn't get any smaller
-        assert not t.splits.cut_words(Piece(2, 5, 2, 2))
+        assert not t.splits.split_words(chunk, Piece(2, 5, 2, 2))
 
 
 def test_synchronization_points_stay_with_their_lines():

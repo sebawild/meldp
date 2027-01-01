@@ -344,14 +344,14 @@
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
                 <property name="action-name">view.split-change-into-words</property>
-                <property name="title" translatable="yes" context="shortcut window">Split change into words</property>
+                <property name="title" translatable="yes" context="shortcut window">Split change within lines</property>
               </object>
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
                 <property name="action-name">view.join-change</property>
-                <property name="title" translatable="yes" context="shortcut window">Join change again</property>
+                <property name="title" translatable="yes" context="shortcut window">Undo splitting, step by step</property>
               </object>
             </child>
             <child>

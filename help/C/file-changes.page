@@ -71,13 +71,13 @@ Hold down the <key>Ctrl</key> key to change the current action to <em>insert</em
 When you compare two files, you can take the current change apart. Press
 <keyseq><key>Alt</key><key>S</key></keyseq> to split it into two parts, and
 again for smaller ones. If the cursor isn't in the first line of the change,
-it's split right there. <keyseq><key>Alt</key><key>W</key></keyseq> splits it
-into words, and <keyseq><key>Alt</key><key>Shift</key><key>S</key></keyseq>
-puts it together again.
+it's split right there. <keyseq><key>Alt</key><key>W</key></keyseq> goes right
+to the changes within the lines, and to single words when you press it again.
+<keyseq><key>Alt</key><key>Shift</key><key>S</key></keyseq> goes one step back.
 </p>
 <p>
 You can navigate between these parts and copy them like any other change. The
-current one has a frame on both sides, or another color if it's just a part of a
+current one has a box on both sides, or another color if it's just a part of a
 line.
 </p>
 <p>

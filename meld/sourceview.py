@@ -16,7 +16,7 @@
 
 import logging
 from enum import Enum
-from typing import Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 import cairo
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, GtkSource, Pango
@@ -104,6 +104,42 @@ class SourceViewHelperMixin:
         return self.get_line_at_y(y)[0].get_line()
 
 
+def get_tagged_parts(
+    tag: Gtk.TextTag, start: Gtk.TextIter, end: Gtk.TextIter,
+) -> List[Tuple[int, int]]:
+    """Get all parts of a text that have a tag"""
+    parts = []
+    it = start.copy()
+    while it.compare(end) < 0:
+        if not it.has_tag(tag):
+            if not it.forward_to_tag_toggle(tag) or it.compare(end) >= 0:
+                break
+        part_start = it.get_offset()
+        if not it.forward_to_tag_toggle(tag) or it.compare(end) > 0:
+            it = end.copy()
+        parts.append((part_start, it.get_offset()))
+    return parts
+
+
+def join_close_parts(
+    parts: Sequence[Tuple[int, int]], bounds: Tuple[int, int],
+) -> List[Tuple[int, int]]:
+    """Ignore one or two characters between two parts, or at an end
+
+    That's what the highlighting of changed words does, too.
+    """
+    result: List[Tuple[int, int]] = []
+    for start, end in sorted(parts):
+        previous = result[-1][1] if result else bounds[0]
+        if start - previous < 3:
+            start = result.pop()[0] if result else bounds[0]
+            end = max(end, previous)
+        if bounds[1] - end < 3:
+            end = bounds[1]
+        result.append((start, end))
+    return result
+
+
 class MeldSourceView(GtkSource.View, SourceViewHelperMixin):
 
     __gtype_name__ = "MeldSourceView"
@@ -171,6 +207,9 @@ class MeldSourceView(GtkSource.View, SourceViewHelperMixin):
         "inline-conflict": ("meld:inline-conflict", "meld:inline"),
     }
 
+    #: Tags for what would be copied now
+    PIECE_TAGS = ("current-piece", "current-piece-changed", "selected-changed")
+
     replaced_entries = (
         # We replace the default GtkSourceView undo mechanism
         (Gdk.KEY_z, Gdk.ModifierType.CONTROL_MASK),
@@ -223,7 +262,11 @@ class MeldSourceView(GtkSource.View, SourceViewHelperMixin):
             buf.get_tag_table().add(inline_tag)
         buf.create_tag("dimmed")
         buf.create_tag("current-piece")
+        buf.create_tag("current-piece-changed")
+        # Selected text always has the same background, so that's all we can do
+        buf.create_tag("selected-changed", underline=Pango.Underline.SINGLE)
         self._has_mark = False
+        self._has_marked_text = False
         self._marked_lines: Optional[Tuple[int, int]] = None
         #: Where to draw a line between two characters
         self._marked_place: Optional[int] = None
@@ -277,16 +320,48 @@ class MeldSourceView(GtkSource.View, SourceViewHelperMixin):
             return
         self._has_mark = bool(bounds or lines)
         buf = self.get_buffer()
-        buf.remove_tag_by_name("current-piece", *buf.get_bounds())
+        if self._has_marked_text:
+            for name in self.PIECE_TAGS:
+                buf.remove_tag_by_name(name, *buf.get_bounds())
+            self._has_marked_text = False
         self._marked_lines = lines
         self._marked_place = None
         if bounds and not lines:
             if bounds[0] < bounds[1]:
+                self._has_marked_text = True
                 buf.apply_tag_by_name("current-piece", *(
                     buf.get_iter_at_offset(x) for x in bounds))
             else:
                 self._marked_place = bounds[0]
         self.queue_draw()
+
+    def mark_changed_parts(
+        self, bounds: Tuple[int, int], new_parts: Sequence[Tuple[int, int]],
+        is_selected: bool,
+    ) -> None:
+        """Show what has changed within the marked text, unless it's all of it
+
+        :param new_parts: Text that doesn't have a counterpart. Changed words
+            are known already.
+        """
+        buf = self.get_buffer()
+        start, end = (buf.get_iter_at_offset(x) for x in bounds)
+        parts = [
+            (max(x, bounds[0]), min(y, bounds[1]))
+            for x, y in new_parts if x < bounds[1] and y > bounds[0]]
+        for name in self.INLINE_STYLES:
+            parts += get_tagged_parts(
+                buf.get_tag_table().lookup(name), start, end)
+        for name in ("selected-changed", "current-piece-changed"):
+            buf.remove_tag_by_name(name, start, end)
+        parts = join_close_parts(parts, bounds)
+        if parts != [tuple(bounds)]:
+            self._has_marked_text = True
+            name = (
+                "selected-changed" if is_selected else "current-piece-changed")
+            for part in parts:
+                buf.apply_tag_by_name(
+                    name, *(buf.get_iter_at_offset(x) for x in part))
 
     def _draw_marks(self, context: cairo.Context) -> None:
         context.set_source_rgba(*self.piece_color)
@@ -350,10 +425,12 @@ class MeldSourceView(GtkSource.View, SourceViewHelperMixin):
             tag = buf.get_tag_table().lookup("dimmed")
             tag.props.foreground_rgba = colour_lookup_with_fallback(
                 "meld:dimmed", "foreground")
-            tag = buf.get_tag_table().lookup("current-piece")
-            self.piece_color, tag.props.foreground_rgba = get_text_colours(
+            for name in ("current-piece", "current-piece-changed"):
+                tag = buf.get_tag_table().lookup(name)
+                tag.props.background_rgba, tag.props.foreground_rgba = (
+                    get_text_colours(f"meld:{name}"))
+            self.piece_color, _foreground = get_text_colours(
                 "meld:current-piece")
-            tag.props.background_rgba = self.piece_color
 
     def do_realize(self):
         bind_settings(self)

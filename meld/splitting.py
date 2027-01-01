@@ -19,17 +19,27 @@ new text a mark at the same place should be. Here we do know that, and we also
 remember it for when this gets undone.
 """
 
+import itertools
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from gi.repository import Gtk
 
 from meld.matchers.myers import DiffChunk
 from meld.meldbuffer import MeldBuffer
-from meld.refine import Cut, Piece, apply_cuts, find_text_cut, find_words
+from meld.refine import (
+    Cut,
+    Piece,
+    apply_cuts,
+    find_text_cut,
+    find_words,
+    group_words,
+)
 from meld.undo import UndoSequence
 
 #: The same position in two texts
 MarkPair = Tuple[Gtk.TextMark, Gtk.TextMark]
+#: The start and the end of something
+Area = Tuple[MarkPair, MarkPair]
 
 
 def make_chunk(start_a: int, end_a: int, start_b: int, end_b: int) -> DiffChunk:
@@ -64,8 +74,10 @@ class ChangeSplitter:
         self._get_other_marks = get_other_marks
         self._line_cuts: List[MarkPair] = []
         self._word_cuts: List[MarkPair] = []
-        #: Start and end of the parts that are split into words
-        self._word_areas: List[Tuple[MarkPair, MarkPair]] = []
+        #: Start and end of the lines that are split into blocks of words
+        self._word_areas: List[Area] = []
+        #: Start and end of the blocks that are split into single words
+        self._single_areas: List[Area] = []
         self._history: Dict[int, Tuple[Any, List[Tuple[Gtk.TextMark, int]]]] = {}
 
     def clear(self) -> None:
@@ -73,7 +85,8 @@ class ChangeSplitter:
             for mark in marks:
                 if not mark.get_deleted():
                     mark.get_buffer().delete_mark(mark)
-        self._line_cuts, self._word_cuts, self._word_areas = [], [], []
+        self._line_cuts, self._word_cuts = [], []
+        self._word_areas, self._single_areas = [], []
         self._history = {}
 
     @property
@@ -99,6 +112,15 @@ class ChangeSplitter:
         return (
             buf_a.create_mark(None, buf_a.get_iter_at_offset(a), False),
             buf_b.create_mark(None, buf_b.get_iter_at_offset(b), False))
+
+    def _mark_area(self, piece: Piece) -> Area:
+        return (
+            self._mark(piece.start_a, piece.start_b),
+            self._mark(piece.end_a, piece.end_b))
+
+    def _get_area(self, area: Area) -> Piece:
+        (start_a, start_b), (end_a, end_b) = map(self._get_offsets, area)
+        return Piece(start_a, end_a, start_b, end_b)
 
     def get_offsets(self, lines: Piece) -> Piece:
         """Turn lines into characters"""
@@ -155,9 +177,7 @@ class ChangeSplitter:
         """Whether a change is split into words"""
         return self._find_word_area(chunk) is not None
 
-    def _find_word_area(
-        self, chunk: DiffChunk,
-    ) -> Optional[Tuple[MarkPair, MarkPair]]:
+    def _find_word_area(self, chunk: DiffChunk) -> Optional[Area]:
         if not self._word_areas:
             return None
         piece = self.get_offsets(get_lines(chunk))
@@ -167,15 +187,25 @@ class ChangeSplitter:
             # This is just an empty line
             return None
         for area in self._word_areas:
-            for start, end, (area_start, area_end) in zip(
-                    piece[::2], piece[1::2],
-                    zip(*(self._get_offsets(marks) for marks in area))):
+            other = self._get_area(area)
+            for pane in range(2):
+                start, end = piece.get_range(pane)
+                area_start, area_end = other.get_range(pane)
                 if max(start, area_start) < min(end, area_end):
                     return area
         return None
 
     def get_words(self, chunk: DiffChunk) -> List[Piece]:
-        """Get all changed words in a change, as ranges of characters"""
+        """Get the smaller changes in a change, as ranges of characters
+
+        That's a word, or a block of several ones that belong together.
+        """
+        cuts = [self._get_offsets(marks) for marks in self._word_cuts]
+        return [
+            part for piece in self._get_uncut_words(chunk)
+            for part in (apply_cuts(piece, cuts) if cuts else [piece])]
+
+    def _get_uncut_words(self, chunk: DiffChunk) -> List[Piece]:
         piece = self.get_offsets(get_lines(chunk))
         texts = [self.get_text(pane, piece) for pane in range(2)]
         if piece.is_one_sided:
@@ -183,30 +213,55 @@ class ChangeSplitter:
             lengths = [len(remove_last_newline(text)) for text in texts]
             pieces = [Piece(0, lengths[0], 0, lengths[1])]
         else:
-            pieces = find_words(*texts)
-        pieces = [p.shift(piece.start_a, piece.start_b) for p in pieces]
-        cuts = [self._get_offsets(marks) for marks in self._word_cuts]
-        return [
-            part for piece in pieces
-            for part in (apply_cuts(piece, cuts) if cuts else [piece])]
+            shift = -piece.start_a, -piece.start_b
+            areas = [
+                self._get_area(area).shift(*shift)
+                for area in self._single_areas]
+            pieces = []
+            for is_single, words in itertools.groupby(
+                    find_words(*texts),
+                    lambda word: any(word.is_in(area) for area in areas)):
+                pieces += words if is_single else (
+                    group_words(*texts, tuple(words)))
+        return [p.shift(piece.start_a, piece.start_b) for p in pieces]
+
+    def _is_everything(self, chunk: DiffChunk, piece: Piece) -> bool:
+        """Whether a part is the same as the lines, except for line breaks"""
+        lines = self.get_offsets(get_lines(chunk))
+        return all(
+            piece.get_range(pane)[0] == lines.get_range(pane)[0]
+            and piece.get_range(pane)[1] >= lines.get_range(pane)[0] + len(
+                remove_last_newline(self.get_text(pane, lines)))
+            for pane in range(2))
 
     def split_into_words(self, chunk: DiffChunk) -> bool:
-        """Split a change into its words, if there are several"""
+        """Split a change into blocks of words
+
+        If that's the same as the lines, this goes on with single words.
+        """
         pieces = self.get_words(chunk)
-        if len(pieces) == 1 and chunk.tag == "replace" or not pieces:
+        if not pieces or self._is_everything(chunk, pieces[0]) and not (
+                self.split_words(chunk, pieces[0])):
             return False
-        if len(pieces) == 1 and not self.cut_words(pieces[0]):
-            return False
-        area = self.get_offsets(get_lines(chunk))
-        self._word_areas.append((
-            self._mark(area.start_a, area.start_b),
-            self._mark(area.end_a, area.end_b)))
+        self._word_areas.append(
+            self._mark_area(self.get_offsets(get_lines(chunk))))
         return True
 
-    def cut_words(self, piece: Piece) -> bool:
-        """Cut text that's only on one side, unless it's just a word"""
+    def split_words(self, chunk: DiffChunk, piece: Piece) -> bool:
+        """Split a block into its words, or cut text that's only on one side
+
+        :param piece: One of those from `get_words()`
+        :returns: Whether that's possible. A single word remains one.
+        """
         if not piece.is_one_sided:
-            return False
+            lines = self.get_offsets(get_lines(chunk))
+            words = [
+                word.shift(lines.start_a, lines.start_b) for word in find_words(
+                    *(self.get_text(pane, lines) for pane in range(2)))]
+            if sum(word.is_in(piece) for word in words) < 2:
+                return False
+            self._single_areas.append(self._mark_area(piece))
+            return True
         pane = 0 if piece.start_a < piece.end_a else 1
         cut = find_text_cut(self.get_text(pane, piece))
         if cut is None:
@@ -215,6 +270,30 @@ class ChangeSplitter:
             piece.start_a + (cut if pane == 0 else 0),
             piece.start_b + (cut if pane == 1 else 0)))
         return True
+
+    def join_words(self, chunk: DiffChunk, piece: Piece) -> Optional[Piece]:
+        """Put a word together again with others, as they were before
+
+        :param piece: One of those from `get_words()`
+        :returns: What it's a part of now, unless there's nothing between that
+            and the lines
+        """
+        if get_lines(chunk).is_one_sided:
+            return None
+        uncut = next(p for p in self._get_uncut_words(chunk) if piece.is_in(p))
+        if uncut != piece:
+            self._word_cuts = self._remove_cuts(self._word_cuts, uncut)
+            return uncut
+        areas = [
+            area for area in self._single_areas
+            if piece.is_in(self._get_area(area))]
+        if not areas:
+            return None
+        for area in areas:
+            self._single_areas.remove(area)
+        block = next(
+            p for p in self._get_uncut_words(chunk) if piece.is_in(p))
+        return None if self._is_everything(chunk, block) else block
 
     def join(self, chunk: DiffChunk, whole: DiffChunk) -> bool:
         """Put a change together again: first its words, and then its lines
@@ -226,18 +305,22 @@ class ChangeSplitter:
             while area:
                 self._word_areas.remove(area)
                 area = self._find_word_area(chunk)
-            self._word_cuts = self._remove_cuts(
-                self._word_cuts, self.get_offsets(get_lines(chunk)))
+            offsets = self.get_offsets(get_lines(chunk))
+            self._word_cuts = self._remove_cuts(self._word_cuts, offsets)
+            self._single_areas = self._remove_areas(
+                self._single_areas, offsets)
             return True
         count = len(self._line_cuts)
         offsets = self.get_offsets(get_lines(whole))
         self._line_cuts = self._remove_cuts(self._line_cuts, offsets)
-        for area in self._word_areas[:]:
-            start, end = (self._get_offsets(marks) for marks in area)
-            if offsets.start_a <= start[0] and end[0] <= offsets.end_a and (
-                    offsets.start_b <= start[1] and end[1] <= offsets.end_b):
-                self._word_areas.remove(area)
+        self._word_cuts = self._remove_cuts(self._word_cuts, offsets)
+        self._word_areas = self._remove_areas(self._word_areas, offsets)
+        self._single_areas = self._remove_areas(self._single_areas, offsets)
         return len(self._line_cuts) < count
+
+    def _remove_areas(self, areas: List[Area], piece: Piece) -> List[Area]:
+        return [
+            area for area in areas if not self._get_area(area).is_in(piece)]
 
     def _remove_cuts(
         self, cuts: List[MarkPair], piece: Piece,
@@ -255,7 +338,8 @@ class ChangeSplitter:
     def _get_own_marks(self) -> List[MarkPair]:
         return [
             *self._line_cuts, *self._word_cuts,
-            *(marks for area in self._word_areas for marks in area)]
+            *(marks for area in (*self._word_areas, *self._single_areas)
+              for marks in area)]
 
     def before_exchange(
         self, src: int, dst: int, src_range: Cut, dst_range: Cut,

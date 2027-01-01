@@ -102,27 +102,35 @@ version in the middle instead.
 
 ## Parts of a change
 
-When comparing two files, a change can be taken apart while going through them:
+An orange box shows which change is next. When comparing two files, there are two
+ways to copy just a part of it.
+
+**Select it.** With selected text, Alt+Left and Alt+Right copy just that, whether
+it's half a sentence or several pages with many changes. Meld looks for the
+counterpart, and marks it in orange right away; what has really changed has a
+deeper color there, and a line below it in the selection. If that isn't the right
+counterpart, select something there, too. Lines that have none are added, and
+don't replace anything.
+
+**Split the change.** This is for going through a file change by change, without
+stopping for the mouse:
 
 * **Alt+S** splits the current change, and goes to the first part. Repeat this
-  for smaller ones. New lines are cut in half, rather between two paragraphs or
-  before an `\item` if there's one nearby. In changed lines, versions of the
-  same line stay together. If the cursor is further down in the change, it's
-  split right there.
-* **Alt+W** goes on with single words. That's also what Alt+S does when there's
-  just one line left. In a new line, these are sentences first, and then
-  smaller parts.
-* **Alt+Shift+S** puts the words together again, and then the lines.
+  for smaller ones: fewer lines, blocks within a line, single words. New lines
+  are cut in half, rather between two paragraphs or before an `\item` if there's
+  one nearby. In changed lines, versions of the same line stay together. If the
+  cursor is further down in the change, it's split right there.
+* **Alt+W** goes right to the blocks within the lines, and to words when it's
+  pressed again. A block is a change like the one from `($G$, $e$)` to
+  `$(G,e)$`, with the bits that are the same in between. Two halves of a pair of
+  brackets, `$`, or `**` in the same line are also in the same block, so that TeX
+  and Markdown still work after copying it.
+* **Alt+Shift+S** goes one step back.
 
 Everything else works as always: Alt+Down and Alt+Up go to the next and the
-previous part, Alt+Left and Alt+Right copy it. An orange frame, or orange text,
-shows on both sides what that is going to be. Other changes stay as they are,
+previous part, Alt+Left and Alt+Right copy it. Alt+Page Down and Alt+Page Up move
+the cursor to the other side, to the same part. Other changes stay as they are,
 and undo also brings back the parts.
-
-Another way is to **select** some text, and then press Alt+Left or Alt+Right.
-Meld looks for its counterpart, and marks it in orange. If that isn't the right
-one, select something there, too. Lines that have no counterpart are added, and
-don't replace anything.
 
 Merges of three files always copy complete changes.
 

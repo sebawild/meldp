@@ -14,7 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-from typing import Callable, Dict, Optional, Sequence, Set, Tuple
+from typing import Callable, Dict, Optional, Sequence, Tuple
 
 from gi.repository import GObject
 
@@ -99,8 +99,6 @@ class Differ(GObject.GObject):
         self.splitter: Optional[
             Callable[[Sequence[DiffChunk]], Sequence[DiffChunk]]] = None
         self._chunk_index: Dict[Tuple, int] = {}
-        #: Changes that are just a part of one, because of the splitter
-        self._parts: Set[DiffChunk] = set()
         self._initialised = False
         self._has_mergeable_changes = (False, False, False, False)
 
@@ -120,12 +118,10 @@ class Differ(GObject.GObject):
                                         consume_blank_lines(c[1], texts, 1, 2))
             self._merge_cache = [x for x in self._merge_cache if any(x)]
 
-        self._parts = set()
         if self.splitter and self.num_sequences == 2:
-            chunks = [chunk for chunk, _ in self._merge_cache]
-            parts = self.splitter(chunks)
-            self._parts = set(parts).difference(chunks)
-            self._merge_cache = [(chunk, None) for chunk in parts]
+            self._merge_cache = [
+                (chunk, None) for chunk in self.splitter(
+                    [chunk for chunk, _ in self._merge_cache])]
         self._chunk_index = {
             chunks: i for i, chunks in enumerate(self._merge_cache)}
 
@@ -288,10 +284,6 @@ class Differ(GObject.GObject):
     def get_merged_chunk(self, index):
         """Get an item of `all_changes()`"""
         return self._merge_cache[index]
-
-    def is_part(self, index):
-        """Whether a change is just a part of one, because of the splitter"""
-        return self._merge_cache[index][0] in self._parts
 
     def find_index(self, chunks):
         """Get the index of an item of `all_changes()`, or None"""

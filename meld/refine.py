@@ -11,7 +11,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-"""Take changes apart: into groups of lines, lines, and words
+"""Take changes apart: into groups of lines, lines, blocks, and words
 
 A change is two pieces of text, one on each side, that are exchanged for each
 other. Any cut that goes through both of them makes two smaller changes, and
@@ -19,6 +19,7 @@ doing both of these is always the same as doing the whole one. So wherever we
 decide to cut, nothing can go wrong; it's just more useful in some places.
 """
 
+import bisect
 import collections
 import functools
 import itertools
@@ -39,12 +40,28 @@ MAX_TEXT_AT_ONCE = 8_000
 #: Don't compare words in more than this at all
 MAX_TEXT = 100_000
 
+#: Changed words form a block if there isn't more than this between them
+MAX_GAP = 10
+#: Look for the other one of two brackets in this many of the next changes
+MAX_DISTANCE = 20
+
 LINE = re.compile(r"[^\n]*\n|[^\n]+")
 CHARACTER = re.compile(r"\r\n|.|\n|\r")
 WORD = re.compile(r"\\?[^\W_]+|[^\w\s]|_")
 #: A new section or something like that
 STRUCTURE = re.compile(
     r"\s*(?:\\(?:begin|item|(?:sub)*section|chapter|paragraph|label)\b|#+ |[-*] )")
+#: What comes in pairs in TeX and Markdown, and anything else that has these
+#: characters in it
+MARKUP = re.compile(
+    r"\\\\|\\[{}()\[\]]|\\(?:[a-zA-Z]+\*?|.)|[{}()\[\]]|``|''|\$\$?|`|\*\*"
+    r"|(?<![\w^*{])\*(?=\w)|(?<=[\w.,!?)])\*(?![\w*{])")
+CLOSING = {
+    ")": "(", "]": "[", "}": "{", "\\)": "\\(", "\\]": "\\[", "\\}": "\\{",
+    "''": "``"}
+#: These are the same at the start and at the end
+TOGGLES = {"$", "$$", "`", "**", "*"}
+PAIRED = {*CLOSING, *CLOSING.values(), *TOGGLES}
 #: Good places for cutting text, the best ones first
 TEXT_BREAKS = (
     re.compile(r"(?<=[.!?:;])[\"')}\]]*(?=\s)"),
@@ -75,6 +92,11 @@ class Piece(NamedTuple):
     @property
     def is_one_sided(self) -> bool:
         return self.start_a == self.end_a or self.start_b == self.end_b
+
+    def is_in(self, other: "Piece") -> bool:
+        return (
+            other.start_a <= self.start_a and self.end_a <= other.end_a
+            and other.start_b <= self.start_b and self.end_b <= other.end_b)
 
 
 Cut = Tuple[int, int]
@@ -368,6 +390,95 @@ def _compare_characters(a: str, b: str) -> List[Tuple[bool, Piece]]:
 def find_words(a: str, b: str) -> List[Piece]:
     """Find all words that have changed"""
     return [piece for is_equal, piece in _compare_words(a, b) if not is_equal]
+
+
+class _Pairs:
+    """Find out which brackets in a range have no counterpart there"""
+
+    def __init__(self, text: str) -> None:
+        self._marks = [
+            (match.start(), match.group()) for match in MARKUP.finditer(text)
+            if match.group() in PAIRED]
+
+    def extend(self, open_marks: List[str], start: int, end: int) -> None:
+        """Go on with the next range, and update the list of open marks"""
+        first, last = (
+            bisect.bisect_left(self._marks, (x, "")) for x in (start, end))
+        for _position, mark in self._marks[first:last]:
+            previous = open_marks[-1] if open_marks else None
+            if previous and previous == (
+                    mark if mark in TOGGLES else CLOSING.get(mark)):
+                open_marks.pop()
+            else:
+                open_marks.append(mark)
+
+
+@functools.lru_cache(maxsize=32)
+def group_words(a: str, b: str, words: Tuple[Piece, ...]) -> List[Piece]:
+    """Put changed words together that are best changed at the same time
+
+    That's the case if there's just a bit of text between them, compared to
+    their own size. Also, one half of a pair of brackets is no use without the
+    other one, so these stay together within a line.
+    """
+    def join(p: Piece, q: Piece) -> Piece:
+        return Piece(p.start_a, q.end_a, p.start_b, q.end_b)
+
+    def count(text: str) -> int:
+        return sum(not character.isspace() for character in text)
+
+    def get_size(p: Piece) -> int:
+        return max(count(a[p.start_a:p.end_a]), count(b[p.start_b:p.end_b]))
+
+    def is_same_line(p: Piece, q: Piece) -> bool:
+        gap = a[p.end_a:q.start_a]
+        # Without any gap, these have been separated because of the lines
+        return bool(gap) and "\n" not in gap
+
+    def is_close(p: Piece, q: Piece) -> bool:
+        gap = a[p.end_a:q.start_a]
+        return is_same_line(p, q) and (
+            len(gap) < 3
+            or count(gap) <= min(MAX_GAP, get_size(p), get_size(q)))
+
+    def join_close_ones(pieces: Sequence[Piece]) -> List[Piece]:
+        result: List[Piece] = []
+        for piece in pieces:
+            while result and is_close(result[-1], piece):
+                piece = join(result.pop(), piece)
+            result.append(piece)
+        return result
+
+    pairs_a, pairs_b = _Pairs(a), _Pairs(b)
+
+    def find_other_half(pieces: Sequence[Piece], i: int) -> int:
+        """Get the last piece that the one at `i` needs for its brackets"""
+        open_a: List[str] = []
+        open_b: List[str] = []
+        end_a, end_b = pieces[i].start_a, pieces[i].start_b
+        for j in range(i, min(i + 1 + MAX_DISTANCE, len(pieces))):
+            if j > i and not is_same_line(pieces[j - 1], pieces[j]):
+                break
+            pairs_a.extend(open_a, end_a, pieces[j].end_a)
+            pairs_b.extend(open_b, end_b, pieces[j].end_b)
+            end_a, end_b = pieces[j].end_a, pieces[j].end_b
+            if open_a == open_b:
+                return j
+        # There is none. That's wrong in the text itself, or an interval.
+        return i
+
+    groups = join_close_ones(words)
+    while True:
+        result = []
+        i = 0
+        while i < len(groups):
+            last = find_other_half(groups, i)
+            result.append(join(groups[i], groups[last]))
+            i = last + 1
+        result = join_close_ones(result)
+        if len(result) == len(groups):
+            return result
+        groups = result
 
 
 def map_words(

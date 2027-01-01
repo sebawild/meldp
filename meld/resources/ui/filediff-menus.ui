@@ -55,7 +55,7 @@
         <attribute name="action">view.split-change</attribute>
       </item>
       <item>
-        <attribute name="label" translatable="yes">Split Change into _Words</attribute>
+        <attribute name="label" translatable="yes">Split Change _within Lines</attribute>
         <attribute name="action">view.split-change-into-words</attribute>
       </item>
       <item>
