@@ -197,6 +197,12 @@ class UndoSequence(GObject.GObject):
             self.emit('checkpointed', buf, True)
         return actions
 
+    def has_actions_for(self, buf) -> bool:
+        """Whether anything here changes this buffer"""
+        return any(
+            action.seq.has_actions_for(buf) if isinstance(action, GroupAction)
+            else action.buffer is buf for action in self.actions)
+
     def checkpoint(self, buf):
         start = self.next_redo
         while start > 0 and self.actions[start - 1].buffer != buf:

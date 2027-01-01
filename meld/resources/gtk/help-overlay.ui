@@ -29,6 +29,13 @@
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
+                <property name="action-name">win.paste-patch</property>
+                <property name="title" translatable="yes" context="shortcut window">Show what the patch in the clipboard does</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
                 <property name="action-name">win.close</property>
                 <property name="title" translatable="yes" context="shortcut window">Close a comparison</property>
               </object>

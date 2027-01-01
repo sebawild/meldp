@@ -18,7 +18,7 @@ equation, there's no doubt: both files stay where they are in the comparison,
 and the patch is on the side of the file that you need it for.
 """
 
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple, Union
 
 import cairo
 from gi.repository import Gdk, Gtk, Pango
@@ -26,6 +26,9 @@ from gi.repository import Gdk, Gtk, Pango
 from meld.conf import _
 
 WIDTH, HEIGHT = 46, 56
+
+#: A sign, or a picture with its title
+Part = Union[str, Tuple[Callable[[cairo.Context], None], str]]
 
 #: Colours for lines that are only in one of the files. They work on dark and
 #: light backgrounds, and aren't red or green, because the same line can be an
@@ -36,16 +39,21 @@ FIRST, SECOND = (0.93, 0.53, 0.11), (0.24, 0.55, 0.93)
 class Pictogram(Gtk.DrawingArea):
     """A file, a folder or a patch, with coloured lines for what differs"""
 
-    def __init__(self, draw: Callable[[cairo.Context], None]):
-        super().__init__(visible=True, halign=Gtk.Align.CENTER)
-        self.set_size_request(WIDTH, HEIGHT)
+    def __init__(
+        self, draw: Callable[[cairo.Context], None], scale: float = 1,
+    ):
+        super().__init__(
+            visible=True, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        self.set_size_request(round(WIDTH * scale), round(HEIGHT * scale))
+        self._scale = scale
         self._draw_shape = draw
         self.connect('draw', self._on_draw)
 
     def _on_draw(self, widget: Gtk.Widget, context: cairo.Context) -> bool:
         colour = self.get_style_context().get_color(self.get_state_flags())
         Gdk.cairo_set_source_rgba(context, colour)
-        context.set_line_width(2)
+        context.scale(self._scale, self._scale)
+        context.set_line_width(2 if self._scale == 1 else 3)
         context.set_line_join(cairo.LineJoin.ROUND)
         context.set_line_cap(cairo.LineCap.ROUND)
         self._draw_shape(context)
@@ -137,10 +145,12 @@ class PatchEquation(Gtk.RadioButton):
     def __init__(
         self, group: Optional[Gtk.RadioButton], titles: Tuple[str, str],
         *, are_folders: bool, is_forward: bool, caption: str,
+        is_compact: bool = False,
     ):
         """
         :param titles: What's on the left, and what's on the right
         :param is_forward: Whether the patch turns left into right
+        :param is_compact: Put everything into a single line
         """
         super().__init__(visible=True, draw_indicator=False, group=group)
         self.get_style_context().add_class('patch-equation')
@@ -154,6 +164,13 @@ class PatchEquation(Gtk.RadioButton):
             parts = [versions[0], "+", patch, "=", versions[1]]
         else:
             parts = [versions[0], "=", versions[1], "+", patch]
+
+        if is_compact:
+            self.get_style_context().add_class('compact')
+            self.add(self._make_line(parts))
+            self.set_tooltip_text(caption)
+            self._describe(parts, caption)
+            return
 
         grid = Gtk.Grid(
             visible=True, column_spacing=12, row_spacing=6,
@@ -178,7 +195,26 @@ class PatchEquation(Gtk.RadioButton):
         text.get_style_context().add_class('dim-label')
         grid.attach(text, 0, 2, len(parts), 1)
         self.add(grid)
+        self._describe(parts, caption)
 
+    @staticmethod
+    def _make_line(parts: Sequence[Part]) -> Gtk.Box:
+        line = Gtk.Box(visible=True, spacing=8, halign=Gtk.Align.CENTER)
+        for part in parts:
+            if isinstance(part, str):
+                line.add(Gtk.Label(visible=True, label=part))
+                continue
+            draw, title = part
+            pair = Gtk.Box(visible=True, spacing=5)
+            pair.add(Pictogram(draw, scale=0.4))
+            pair.add(Gtk.Label(
+                visible=True, label=title, max_width_chars=24,
+                ellipsize=Pango.EllipsizeMode.MIDDLE))
+            line.add(pair)
+        return line
+
+    def _describe(self, parts: Sequence[Part], caption: str) -> None:
+        """Tell screen readers what this is"""
         accessible = self.get_accessible()
         if accessible:
             accessible.set_name(" ".join(

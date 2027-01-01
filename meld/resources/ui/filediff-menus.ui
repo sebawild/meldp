@@ -47,6 +47,10 @@
         <attribute name="label" translatable="yes">_Paste</attribute>
         <attribute name="action">view.paste</attribute>
       </item>
+      <item>
+        <attribute name="label" translatable="yes">Paste Patc_h</attribute>
+        <attribute name="action">win.paste-patch</attribute>
+      </item>
     </section>
     <section>
       <attribute name="id">split-section</attribute>

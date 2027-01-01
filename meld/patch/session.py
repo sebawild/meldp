@@ -19,13 +19,14 @@ would look like. It never writes to the user's files; that's the business of
 """
 
 import enum
+import itertools
 import os
 import stat
 from dataclasses import dataclass, field
-from typing import Dict, Iterator, List, Optional, Set
+from typing import Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from meld.patch.applier import Outcome, apply_binary, apply_hunks, is_blob
-from meld.patch.locator import Location, Locator
+from meld.patch.locator import Location, Locator, split_name
 from meld.patch.matcher import Fit, PlacedHunk
 from meld.patch.parser import FilePatch, PatchError, PatchSet, parse_patch
 
@@ -99,10 +100,16 @@ class FileChange:
 class _File:
     """The state of a file while going through the patch"""
 
-    def __init__(self, folder: str, path: str, *, is_usable: bool = True):
+    def __init__(
+        self, folder: str, path: str, *, is_usable: bool = True,
+        content: Optional[bytes] = None,
+    ):
         self.path = path
         self.full_path = os.path.join(folder, path)
-        self.before = self._read() if is_usable else None
+        if content is not None:
+            self.before: Optional[bytes] = content
+        else:
+            self.before = self._read() if is_usable else None
         self.after = self.before
         #: Contents before the current commit, if the patch has several
         self.previous = self.before
@@ -146,6 +153,7 @@ class PatchSession:
     def __init__(
         self, data: bytes, target: str, *, is_default: bool = False,
         strip: Optional[int] = None, reverse: bool = False,
+        content: Optional[bytes] = None,
     ):
         """
         :param data: Contents of the patch file
@@ -155,6 +163,8 @@ class PatchSession:
             patch, which then have to be relative to exactly this folder, as
             for `patch -p`. If None, find the best location.
         :param reverse: Undo the patch instead of applying it
+        :param content: What's in the single file, if that's not what is on the
+            disk. There may not even be such a file.
         :raises PatchError: if there's nothing to work with
         """
         patches = parse_patch(data)
@@ -164,12 +174,14 @@ class PatchSession:
         self.notes = list(patches.notes)
         target = os.path.abspath(target)
         self.single_file: Optional[str] = None
-        if os.path.isdir(target):
+        self._content = content
+        #: Number of other files in the patch
+        self.num_ignored = 0
+        if content is None and os.path.isdir(target):
             folder = target
         else:
-            folder, name = os.path.split(target)
-            self.single_file = name
-            patches = self._only_for(name, patches)
+            folder, self.single_file = os.path.split(target)
+            patches = self._only_for(target, patches)
         self.patches = patches
         if self.single_file:
             self.location = Location(folder, strip or 0)
@@ -183,27 +195,63 @@ class PatchSession:
         self._finished: Set[str] = set()
         self.changes: List[FileChange] = []
 
-    def _only_for(self, name: str, patches: PatchSet) -> PatchSet:
-        """Pick what's for a certain file, if a patch has several"""
-        if len({tuple(patch.names) for patch in patches.files}) <= 1:
+    def _only_for(self, target: str, patches: PatchSet) -> PatchSet:
+        """Pick what's for a certain file, if a patch has several
+
+        The best choice is the one that shares most of its path. If even the
+        name of the file is another one, then the contents have to fit.
+        """
+        groups: Dict[Tuple[bytes, ...], List[FilePatch]] = {}
+        for patch in patches.files:
+            groups.setdefault(tuple(patch.names), []).append(patch)
+        if len(groups) <= 1:
             return patches
-        wanted = os.fsencode(name)
-        files = [
-            patch for patch in patches.files
-            if any(n.split(b"/")[-1] == wanted for n in patch.names)]
-        if not files:
-            raise PatchError(
-                f"The patch is for several files, and none is called {name}.")
-        if len({tuple(patch.names) for patch in files}) > 1:
+        wanted = split_name(os.fsencode(target))[::-1]
+
+        def count_common(names: Sequence[bytes]) -> int:
+            return max((
+                sum(1 for _ in itertools.takewhile(
+                    lambda pair: pair[0] == pair[1],
+                    zip(wanted, split_name(name)[::-1])))
+                for name in names), default=0)
+        common = {names: count_common(names) for names in groups}
+        most = max(common.values())
+        name = os.path.basename(target)
+        best = [names for names in groups if common[names] == most]
+        if not most or len(best) > 1:
+            fitting = [
+                names for names in best if self._fits(target, groups[names])]
+            if not most and not fitting:
+                raise PatchError(
+                    f"The patch is for several files. None is called {name}, "
+                    "and none of the changes fit there.")
+            best = fitting or best
+        if len(best) > 1:
             raise PatchError(
                 f"The patch is for several files called {name}. Choose their "
-                "folder instead.")
-        ignored = len(patches.files) - len(files)
-        if ignored:
-            self.notes.append(
-                "Ignoring the changes to another file." if ignored == 1
-                else f"Ignoring the changes to {ignored} other files.")
+                "folder instead." if most else
+                "The patch is for several files, and it isn’t clear which one "
+                f"{name} is.")
+        files = groups[best[0]]
+        self.num_ignored = len(groups) - 1
+        self.notes.append(
+            "Ignoring the changes to another file." if self.num_ignored == 1
+            else f"Ignoring the changes to {self.num_ignored} other files.")
         return PatchSet(files, patches.message, patches.notes)
+
+    def _fits(self, target: str, files: Sequence[FilePatch]) -> bool:
+        """Whether changes fit into a file without any doubt"""
+        content = self._content
+        if content is None:
+            content = _File(*os.path.split(target)).before
+        for patch in files:
+            if content is None or not patch.hunks:
+                return False
+            outcome = apply_hunks(content, patch)
+            if not outcome.is_certain:
+                return False
+            content = outcome.after
+        return True
 
     # Going through the patch
 
@@ -276,7 +324,9 @@ class PatchSession:
 
     def _file(self, path: str) -> _File:
         if path not in self._files:
-            self._files[path] = _File(self.folder, path)
+            self._files[path] = _File(
+                self.folder, path,
+                content=self._content if path == self.single_file else None)
         return self._files[path]
 
     def _find(self, patch: FilePatch) -> Optional[str]:

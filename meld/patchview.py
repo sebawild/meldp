@@ -22,13 +22,10 @@ What the patch does gets worked out by `meld.patch`, and `meld.safewrite`
 is what changes files if the user decides to apply the patch.
 """
 
-import atexit
 import logging
 import os
 import re
 import shlex
-import shutil
-import tempfile
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk
@@ -42,6 +39,7 @@ from meld.misc import error_dialog, is_within, modal_dialog
 from meld.patch.applier import ToolMissing
 from meld.patch.matcher import Fit
 from meld.patch.parser import PatchError
+from meld.patch.preview import write_preview
 from meld.patch.session import FileChange, PatchSession, Status
 from meld.patchdialog import PatchInfo
 from meld.recent import RecentType
@@ -51,17 +49,6 @@ from meld.settings import bind_settings
 log = logging.getLogger(__name__)
 
 COL_CHANGE, COL_RESULT = tree.COL_END, tree.COL_END + 1
-
-_temp_dirs: List[str] = []
-
-
-@atexit.register
-def _remove_temp_dirs() -> None:
-    for folder in _temp_dirs:
-        # These are the folders that we made ourselves with mkdtemp(), and
-        # rmtree() doesn't follow symbolic links
-        shutil.rmtree(folder, ignore_errors=True)
-
 
 class PatchTreeStore(tree.DiffTreeStore):
 
@@ -173,6 +160,7 @@ class PatchView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
 
         #: The patch file, or None if the patch came from somewhere else
         self.patch_file: Optional[Gio.File] = None
+        self.origin = ""
         self.data = b""
         #: What the user has asked for; the session knows what came of it
         self.target = ""
@@ -188,7 +176,6 @@ class PatchView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
         self.edited: Set[str] = set()
         self.transaction: Optional[Transaction] = None
         self._stamps: Dict[str, Any] = {}
-        self._temp_dir = ""
         self._is_new = True
         self._open_all = False
         self._updating_strip = False
@@ -199,7 +186,8 @@ class PatchView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
     def set_patch(
         self, target: str, *, is_default: bool = False,
         fallback_target: str = "", patch_file: Optional[Gio.File] = None,
-        data: bytes = b"", strip: Optional[int] = None, reverse: bool = False,
+        data: bytes = b"", origin: str = "", strip: Optional[int] = None,
+        reverse: bool = False,
     ) -> None:
         """Show what a patch would do
 
@@ -208,11 +196,13 @@ class PatchView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
         :param fallback_target: Where to look if the files aren't in `target`
         :param patch_file: The patch file
         :param data: The patch itself, if it isn't in a file
+        :param origin: Where it's from in this case, if not the standard input
         :param strip: As for `patch -p`; None to find out what's right
         :param reverse: Take the patch back out
         """
         self.patch_file = patch_file
         self.data = data
+        self.origin = origin or _("Standard input")
         self.target = os.path.abspath(target)
         self.is_default = is_default
         self.fallback_target = fallback_target
@@ -225,7 +215,7 @@ class PatchView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
         self.patch_label.props.gfile = patch_file
         self.patch_button.props.file = patch_file
         if not patch_file:
-            self.patch_label.props.custom_label = _("Standard input")
+            self.patch_label.props.custom_label = self.origin
         self.recompute_label()
         self.load()
 
@@ -534,23 +524,6 @@ class PatchView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
 
     # Comparing
 
-    def _write_preview(
-        self, folder: str, change: FileChange, content: Optional[bytes],
-    ) -> str:
-        """Write some version of a file into the temporary folder"""
-        if not self._temp_dir:
-            self._temp_dir = tempfile.mkdtemp(prefix="meld-patch-")
-            _temp_dirs.append(self._temp_dir)
-        # Comparisons that are still open need their files to stay as they
-        # are, so there's a new folder each time
-        parent = tempfile.mkdtemp(dir=self._temp_dir)
-        path = os.path.join(parent, folder, os.path.basename(change.path))
-        os.mkdir(os.path.dirname(path))
-        with open(path, "wb") as f:
-            f.write(content or b"")
-        os.chmod(path, 0o444)
-        return path
-
     def _open_comparison(self, change: FileChange) -> None:
         """Compare the patched version of a file to the file itself"""
         name = os.path.basename(change.path)
@@ -578,12 +551,12 @@ class PatchView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
                   else change.source or ""]
         meta['tablabel'] = _("{name} (working)")
         if change.patched is not None or change.status is not Status.REVIEW:
-            patched = self._write_preview("patched", change, change.patched)
+            patched = write_preview("patched", name, change.patched or b"")
             files.insert(0, Gio.File.new_for_path(patched))
             labels.insert(0, patched_label)
             meta['tablabel'] = _("{name} (patched, working)")
         if change.status is Status.REVIEW and change.expected is not None:
-            expected = self._write_preview("expected", change, change.expected)
+            expected = write_preview("expected", name, change.expected)
             files.insert(0, Gio.File.new_for_path(expected))
             labels.insert(0, expected_label)
             meta['tablabel'] = (
@@ -849,7 +822,8 @@ class PatchView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             self, button: Gtk.Button, pane: int, file: Gio.File) -> None:
         self.set_patch(
             file.get_path() or self.target, patch_file=self.patch_file,
-            data=self.data, strip=self.strip, reverse=self.reverse)
+            data=self.data, origin=self.origin, strip=self.strip,
+            reverse=self.reverse)
 
     @Gtk.Template.Callback()
     def on_strip_changed(self, combo: Gtk.ComboBoxText) -> None:
@@ -944,7 +918,7 @@ class PatchView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
     def recompute_label(self) -> None:
         name = (
             self.patch_file.get_basename() if self.patch_file
-            else _("Standard input"))
+            else self.origin)
         self.label_text = _("Patch: {name}").format(name=name)
         self.tooltip_text = "\n".join((
             _("Patch:"),

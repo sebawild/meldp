@@ -610,7 +610,7 @@ class _Parser:
                 "unified diffs are supported (“diff -u”, or “git diff”).")
         if not any(line.strip() for line in lines):
             return "The patch is empty."
-        return "There are no changes in unified diff format in this file."
+        return "There are no changes in unified diff format here."
 
 
 def _decode_mail_headers(text: str) -> str:

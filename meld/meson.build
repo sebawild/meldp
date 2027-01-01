@@ -27,6 +27,7 @@ folders = {
     'misc.py',
     'newdifftab.py',
     'patchdialog.py',
+    'patchpaste.py',
     'patchview.py',
     'preferences.py',
     'recent.py',
@@ -59,6 +60,7 @@ folders = {
     'patch/locator.py',
     'patch/matcher.py',
     'patch/parser.py',
+    'patch/preview.py',
     'patch/session.py',
   ],
   'ui': [

@@ -65,6 +65,7 @@ from meld.menuhelpers import replace_menu_section
 from meld.misc import user_critical, with_focused_pane
 from meld.patch.creator import Creation, create_file_patch
 from meld.patchdialog import PatchDialog, PatchInfo, Scope
+from meld.patchpaste import PatchPaster
 from meld.recent import RecentType
 from meld.refine import (
     MAX_TEXT,
@@ -89,6 +90,7 @@ from meld.splitting import (
     make_chunk,
 )
 from meld.textformat import TextFormat
+from meld.ui.filebutton import MenuEntry
 from meld.ui.findbar import FindBar
 from meld.ui.util import (
     make_multiobject_property_action,
@@ -275,6 +277,7 @@ class FileDiff(Gtk.Box, MeldDoc):
     msgarea_mgr0 = Gtk.Template.Child()
     msgarea_mgr1 = Gtk.Template.Child()
     msgarea_mgr2 = Gtk.Template.Child()
+    patch_bar: Gtk.Box = Gtk.Template.Child()
     readonlytoggle0 = Gtk.Template.Child()
     readonlytoggle1 = Gtk.Template.Child()
     readonlytoggle2 = Gtk.Template.Child()
@@ -557,7 +560,14 @@ class FileDiff(Gtk.Box, MeldDoc):
             buf.data.file_changed_signal.connect(self.notify_file_changed)
             buf.connect("paste-done", self.on_paste_done)
         self._filled_buffer = None
+        self._after_saving: Optional[Tuple[int, Callable[[], None]]] = None
         self.update_text_actions_sensitivity()
+
+        self.patch_paster = PatchPaster(self, self.patch_bar)
+        if self.comparison_mode != FileComparisonMode.AutoMerge:
+            for button in self.file_open_button:
+                button.get_menu_entries = functools.partial(
+                    self._get_file_menu_entries, button.pane)
 
         self.findbar = FindBar(self.grid)
         self.grid.attach(self.findbar, 0, 2, 10, 1)
@@ -2391,9 +2401,10 @@ class FileDiff(Gtk.Box, MeldDoc):
                 'document-save-symbolic' if buf.data.writable else
                 'document-save-as-symbolic')
 
-        parent_path = find_shared_parent_path(
-            [b.data.gfiletarget for b in buffers]
-        )
+        # It doesn't matter where the temporary file with a patch is
+        parent_path = find_shared_parent_path([
+            None if self.patch_paster.is_showing(pane) else b.data.gfiletarget
+            for pane, b in enumerate(buffers)])
         for pathlabel in self.filelabel:
             pathlabel.props.parent_gfile = parent_path
 
@@ -2468,6 +2479,18 @@ class FileDiff(Gtk.Box, MeldDoc):
             if buf.get_modified():
                 self.undosequence.forget_checkpoint(buf)
 
+    def replace_version(
+        self, pane: int, gfile: Gio.File, encoding: GtkSource.Encoding,
+    ) -> None:
+        """Load something else into a pane, and leave the others alone
+
+        In contrast to `set_file()`, undo still works for these.
+        """
+        self.pre_comparison_init()
+        if self.undosequence.has_actions_for(self.textbuffer[pane]):
+            self._clear_undo()
+        self.load_file_in_pane(pane, gfile, encoding)
+
     def set_file(
             self,
             pane: int,
@@ -2491,6 +2514,7 @@ class FileDiff(Gtk.Box, MeldDoc):
         duplicate handlers, etc. if you don't do this thing.
         """
 
+        self.patch_paster.on_loading(pane, gfile)
         self.msgarea_mgr[pane].clear()
         self.splits.clear()
         self._pin = None
@@ -2931,6 +2955,7 @@ class FileDiff(Gtk.Box, MeldDoc):
         if self.num_panes < 2 or self._is_blank():
             focus_pane = 0
         self.textview[focus_pane].grab_focus()
+        self.patch_paster.on_compared()
 
     def _is_blank(self) -> bool:
         """Whether this comparison is still waiting for its texts"""
@@ -3225,7 +3250,7 @@ class FileDiff(Gtk.Box, MeldDoc):
         same_charset = True
         if all(d.format for d in data):
             try:
-                formats = [self._get_new_format(pane) for pane in panes]
+                formats = [self.get_new_format(pane) for pane in panes]
             except GLib.Error:
                 return None
             if misc.all_same([format.content for format in formats]):
@@ -3319,9 +3344,19 @@ class FileDiff(Gtk.Box, MeldDoc):
         _("Please consider copying any critical changes to "
           "another program or file to avoid data loss."),
     )
+    def save_and_continue(
+        self, pane: int, callback: Callable[[], None],
+    ) -> None:
+        """Save a file, and do something else if and when that has worked"""
+        self.save_file(pane)
+        # Saving has only started yet
+        self._after_saving = pane, callback
+
     def save_file(self, pane, saveas=False, force_overwrite=False):
         buf = self.textbuffer[pane]
         bufdata = buf.data
+        if not force_overwrite:
+            self._after_saving = None
         if (pane == 1 and self.comparison_mode == FileComparisonMode.AutoMerge
                 and not force_overwrite and not self._confirm_merge()):
             return False
@@ -3410,7 +3445,7 @@ class FileDiff(Gtk.Box, MeldDoc):
         gfile = buf.data.gfiletarget
         filename = GLib.markup_escape_text(gfile.get_parse_name())
         try:
-            format = self._get_new_format(pane)
+            format = self.get_new_format(pane)
         except GLib.Error:
             self._show_save_error(gfile, _(
                 "File “{}” contains characters that can’t be encoded "
@@ -3470,7 +3505,7 @@ class FileDiff(Gtk.Box, MeldDoc):
         others = [buf.data.format for buf in self.textbuffer[:self.num_panes]]
         return next((other for other in others if other), TextFormat())
 
-    def _get_new_format(self, pane: int) -> TextFormat:
+    def get_new_format(self, pane: int) -> TextFormat:
         """Get what a file contains if we save it now"""
         buf = self.textbuffer[pane]
         text = buf.get_text(*buf.get_bounds(), False)
@@ -3521,11 +3556,41 @@ class FileDiff(Gtk.Box, MeldDoc):
         if pane == 1 and self.num_panes == 3:
             self.meta['middle_saved'] = True
 
+        if self._after_saving and self._after_saving[0] == pane:
+            _pane, callback = self._after_saving
+            self._after_saving = None
+            GLib.idle_add(callback)
+
         if self.state == ComparisonState.Closing:
             if not any(b.get_modified() for b in self.textbuffer):
                 self.on_delete_event()
         else:
             self.state = ComparisonState.Normal
+
+    def paste_patch(self, pane: int = -1) -> None:
+        """Show what the patch in the clipboard does to one of the files
+
+        :param pane: The one that it's about, by default the one with the focus
+        """
+        if self.comparison_mode == FileComparisonMode.AutoMerge:
+            misc.error_dialog(
+                primary=_("There’s no place for a patch in a merge"),
+                secondary=_(
+                    "Finish the merge first. Then open the file again, and "
+                    "paste the patch there."))
+            return
+        if pane < 0 and self.cursor.pane is not None:
+            pane = self.cursor.pane
+        self.patch_paster.paste(pane)
+
+    def _get_file_menu_entries(self, pane: int) -> List[MenuEntry]:
+        base = self.patch_paster.find_base(pane)
+        label = _("_Paste Patch")
+        if base is not None:
+            label = _("_Paste Patch for “{name}”").format(
+                name=self.patch_paster.get_name(base).replace("_", "__"))
+        return [MenuEntry(
+            label, "<Primary><Shift>V", lambda: self.paste_patch(pane))]
 
     def action_format_as_patch(self, *extra):
         buffers = self.textbuffer[:self.num_panes]
@@ -3545,7 +3610,7 @@ class FileDiff(Gtk.Box, MeldDoc):
         contents: List[Optional[bytes]] = []
         for pane, buf in enumerate(buffers):
             try:
-                content = self._get_new_format(pane).content
+                content = self.get_new_format(pane).content
             except GLib.Error:
                 misc.error_dialog(
                     primary=_("There’s no patch for this text"),
@@ -3850,7 +3915,9 @@ class FileDiff(Gtk.Box, MeldDoc):
 
         def current_chunk_check(i):
             def chunks(change):
-                if self.cursor.chunk is None:
+                if self.cursor.chunk is None or (
+                        self.cursor.chunk >= self.linediffer.diff_count()):
+                    # Right after a new comparison, it's still the old one
                     return False
                 if self.num_panes == 2:
                     return change == self.linediffer.get_chunk(
@@ -3907,6 +3974,7 @@ class FileDiff(Gtk.Box, MeldDoc):
 
     def on_paste_done(self, buf: Gtk.TextBuffer, *args) -> None:
         """After pasting the first text, go where the second one belongs"""
+        self.patch_paster.offer()
         if buf is not self._filled_buffer or not buf.get_char_count():
             return
         self._filled_buffer = None

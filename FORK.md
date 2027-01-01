@@ -51,6 +51,31 @@ Only unified diffs work, which is what Git and `diff -u` write. Changes to
 symbolic links and submodules and the combined diffs of merge commits are
 listed, but you have to apply them yourself.
 
+### From the clipboard
+
+Copy a patch, and press **Ctrl+Shift+V** where the file is open. You get the file
+with the patch next to your own one, and take over what you like: Alt+Down,
+Alt+Right, Ctrl+S. Until then, nothing changes. An empty window (`meldp`) asks for
+the file first. *Paste Patch* is also in the menu of the button next to a file's
+name, and if you paste a patch into an empty pane with Ctrl+V, Meld offers to show
+what it does to the other side.
+
+Two equations above the panes show what you see:
+
+    runs.tex + patch = new version       (the patch isn't in your file yet)
+    old version + patch = runs.tex       (it is, and you could take it out)
+
+Meld finds out which one it is. Click on the other one to see that. This also works
+after taking over a part of the patch.
+
+* The name of the file in the patch doesn't matter, and there doesn't need to be
+  any: lines starting with `@@` are enough. If a patch is for several files, Meld
+  picks the one that fits. *Show All* opens the list with the others.
+* If the other pane isn't empty, the patch opens in a new tab. With unsaved
+  changes, Meld asks whether to save these first.
+* In folder comparisons and in the Git view, Ctrl+Shift+V opens the list for that
+  folder.
+
 ## Making patches
 
 *Save as Patch…* is a button in file comparisons, folder comparisons and the

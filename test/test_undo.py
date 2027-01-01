@@ -88,3 +88,18 @@ def test_unsaved_buffer(buf):
     edit(buf, 0, 2, "a\n")
     buf.undo_sequence.undo()
     assert states == [True, False, True]
+
+
+def test_has_actions_for(buf):
+    with mock.patch("meld.meldbuffer.bind_settings", mock.DEFAULT):
+        other = MeldBuffer()
+    sequence = buf.undo_sequence
+    assert not sequence.has_actions_for(buf)
+    sequence.begin_group()
+    sequence.begin_group()
+    buf.insert(buf.get_start_iter(), "a")
+    sequence.end_group()
+    buf.insert(buf.get_start_iter(), "b")
+    sequence.end_group()
+    assert sequence.has_actions_for(buf)
+    assert not sequence.has_actions_for(other)

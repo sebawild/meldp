@@ -5,6 +5,7 @@ import subprocess
 
 import pytest
 
+from meld.patch.parser import PatchError
 from meld.patch.session import PatchSession, Status
 
 pytestmark = pytest.mark.skipif(
@@ -228,3 +229,62 @@ def test_series_of_commits(repo):
     change, = repo.run(data).values()
     assert change.status is Status.READY
     assert change.after.endswith(b"% one\n% two\n")
+
+
+TWO_FILES = b"""\
+--- a/x/one.tex
++++ b/x/one.tex
+@@ -1,3 +1,3 @@
+ a
+-b
++B
+ c
+--- a/y/one.tex
++++ b/y/one.tex
+@@ -1,3 +1,3 @@
+ d
+-e
++E
+ f
+"""
+
+
+@pytest.mark.parametrize("target, content, expected", [
+    # The path decides, if it can
+    ("/home/me/x/one.tex", b"a\nb\nc\n", b"a\nB\nc\n"),
+    ("/home/me/y/one.tex", b"d\ne\nf\n", b"d\nE\nf\n"),
+    # Otherwise it's what fits, even if the file has another name
+    ("/home/me/one.tex", b"d\ne\nf\n", b"d\nE\nf\n"),
+    ("/two.tex", b"a\nb\nc\n", b"a\nB\nc\n"),
+    ("/text", b"a\nb\nc\n", b"a\nB\nc\n"),
+    ("/two.tex", b"a\nB\nc\n", b"a\nB\nc\n"),
+])
+def test_text_that_is_not_on_the_disk(target, content, expected):
+    session = PatchSession(TWO_FILES, target, content=content)
+    change, = session.run_all()
+    assert change.before == content and change.patched == expected
+    assert change.status is (
+        Status.APPLIED if content == expected else Status.READY)
+    assert session.num_ignored == 1
+
+
+@pytest.mark.parametrize("target, content, message", [
+    ("/two.tex", b"something else\n", "none of the changes fit"),
+    ("/one.tex", b"something else\n", "several files called one.tex"),
+])
+def test_unclear_which_file_it_is(target, content, message):
+    with pytest.raises(PatchError, match=message):
+        PatchSession(TWO_FILES, target, content=content)
+
+
+def test_open_text_comes_before_the_file(tmp_path):
+    """Unsaved changes count, and the file stays as it is"""
+    file = tmp_path / "one.tex"
+    file.write_bytes(b"a\nb\nc\n")
+    data = b"@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n"
+    content = b"new\na\nb\nc\n"
+    change, = PatchSession(data, str(file), content=content).run_all()
+    assert change.patched == b"new\na\nB\nc\n"
+    change, = PatchSession(data, str(file)).run_all()
+    assert change.patched == b"a\nB\nc\n"
+    assert file.read_bytes() == b"a\nb\nc\n"

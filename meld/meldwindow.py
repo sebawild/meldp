@@ -36,6 +36,7 @@ from meld.melddoc import ComparisonState, MeldDoc
 from meld.menuhelpers import replace_menu_section
 from meld.misc import guess_if_remote_x11
 from meld.newdifftab import NewDiffTab
+from meld.patchpaste import choose_file, open_in_new_tab, request_patch
 from meld.patchview import PatchView
 from meld.recent import RecentType, recent_comparisons
 from meld.settings import get_meld_settings
@@ -72,6 +73,7 @@ class MeldWindow(Gtk.ApplicationWindow):
             ("close", self.action_close),
             ("new-tab", self.action_new_tab),
             ("new-blank", self.action_new_blank),
+            ("paste-patch", self.action_paste_patch),
             ("stop", self.action_stop),
         )
         for name, callback in actions:
@@ -307,6 +309,33 @@ class MeldWindow(Gtk.ApplicationWindow):
 
     def action_new_blank(self, action, parameter):
         self.append_blank_comparison()
+
+    def action_paste_patch(self, action, parameter):
+        """Show what the patch in the clipboard does to what's open here"""
+        doc = self.notebook.get_nth_page(self.notebook.get_current_page())
+        if isinstance(doc, FileDiff):
+            doc.paste_patch()
+            return
+        folder = None
+        if isinstance(doc, DirDiff):
+            folder = doc.folders[doc._get_focused_pane() or 0]
+            folder = folder and folder.get_path()
+        elif isinstance(doc, VcView):
+            folder = doc.location
+        elif isinstance(doc, PatchView):
+            folder = doc.target
+
+        def open_patch(patch: str) -> None:
+            if folder:
+                self.append_patchview(
+                    folder, data=patch.encode(), origin=_("Clipboard"))
+                return
+            gfile = choose_file(self, patch)
+            if gfile:
+                open_in_new_tab(self, patch, gfile)
+                if isinstance(doc, NewDiffTab):
+                    doc.on_delete_event()
+        request_patch(open_patch)
 
     def action_close(self, *extra):
         i = self.notebook.get_current_page()

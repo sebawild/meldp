@@ -113,6 +113,10 @@ meld-find-bar {
     padding: 12px;
 }
 
+.patch-equation.compact {
+    padding: 2px 12px;
+}
+
 .patch-equation:checked {
     color: @theme_fg_color;
     background-image: none;
