@@ -30,7 +30,14 @@ from meld import automerge, safewrite, tree
 from meld.conf import _, ngettext
 from meld.const import MAX_LISTED_FILES
 from meld.externalhelpers import open_files_external
-from meld.gitversions import GitVersions, View
+from meld.gitversions import (
+    GitVersions,
+    View,
+    find_open,
+    find_view,
+    save_first,
+    show_everywhere,
+)
 from meld.iohelpers import trash_or_confirm
 from meld.melddoc import MeldDoc, find_unsaved_files
 from meld.misc import error_dialog, modal_dialog, read_pipe_iter
@@ -569,10 +576,11 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             if not self.model.is_folder(it, 0, path):
                 self.run_diff(path)
 
-    def run_diff(self, path, view: View = View.All):
+    def run_diff(self, path, view: Optional[View] = None):
         """Open a comparison for a file
 
-        :param view: Which versions to compare, if that's possible
+        :param view: Which versions to compare, if that's possible. By
+            default, it's the same as in the other tabs.
         """
         if os.path.isdir(path):
             self.create_diff_signal.emit([Gio.File.new_for_path(path)], {})
@@ -657,7 +665,7 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             kwargs,
         )
 
-    def _compare_git_versions(self, path: str, view: View) -> bool:
+    def _compare_git_versions(self, path: str, view: Optional[View]) -> bool:
         """Open a comparison that can also show what's staged
 
         :returns: Whether that's possible for this file
@@ -669,11 +677,11 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             return False
         try:
             versions = GitVersions(
-                self.vc.root, path, view,
+                self.vc.root, path, view or find_view(self.vc.root),
                 left_is_local=self.props.left_is_local)
             files = versions.load_files()
         except StagingError as err:
-            if view is View.All:
+            if view is None:
                 return False
             error_dialog(
                 _("“{name}” can’t be staged in parts").format(
@@ -709,8 +717,11 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
                 parent=self, messagetype=Gtk.MessageType.QUESTION)
             if response != Gtk.ResponseType.OK:
                 return
-        for path in files:
-            self.run_diff(path, View.Unstaged)
+
+        def open_files() -> None:
+            for path in files:
+                self.run_diff(path, View.Unstaged)
+        show_everywhere(self.vc.root, View.Unstaged, self, open_files)
 
     def on_staging_changed(self, path: Optional[str]) -> None:
         """Something has been staged or committed in another tab"""
@@ -968,6 +979,12 @@ class VcView(Gtk.Box, tree.TreeviewCommon, MeldDoc):
             self.vc.push(self.runner)
 
     def action_commit(self, *args):
+        # Nothing should be forgotten in other tabs
+        save_first(
+            self, find_open(self.vc.root), GitVersions.find_unstaged_text,
+            self._commit)
+
+    def _commit(self) -> None:
         selected = self._get_selected_files()
         staged, prefer_staged = [], False
         if self.vc.NAME == "Git":

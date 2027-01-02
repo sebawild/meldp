@@ -236,7 +236,8 @@ left, and save. This doesn't change your file.
 
 <p>
 The bar above the files switches between all changes, those that aren't staged
-yet, and those that are. <gui style="button">Commit…</gui> commits what's
+yet, and those that are. This changes all tabs with files from the same
+repository. <gui style="button">Commit…</gui> commits what's
 staged, and nothing else.
 </p>
 </section>

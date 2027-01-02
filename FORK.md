@@ -172,6 +172,10 @@ A comparison with Git has a bar at the top with the two versions that it shows:
 * *Not Staged*: from the staging area to your file
 * *Staged*: from the last commit to the staging area
 
+Switching changes all tabs with files from the same repository, and new tabs open
+like the others. If that replaces texts with unsaved changes, there's one question
+for all of them.
+
 To choose what goes into the next commit, switch to *Not Staged* with Alt+G,
 copy changes to the left with Alt+Left, and save with Ctrl+S. Ctrl+S saves the
 staged version here, even though the cursor is still in your file. Saving it
@@ -182,7 +186,8 @@ words of a line. You can even edit the staged version.
 To take something back, go to *Staged*, and copy it from the last commit to the
 staged version. If you take back all of a new file, it's unversioned again.
 
-*Commit…* commits what's staged, and nothing else. In the view of a repository,
+*Commit…* commits what's staged, and nothing else. If there are unsaved staged
+versions in other tabs, it offers to save these first. In the view of a repository,
 *Stage Changes* opens the selected files like this, or all changed files in a
 folder. *Commit…* there asks if you mean what's staged or the selected files as
 they are now.
@@ -259,6 +264,8 @@ word, too. Open comparisons switch right away.
   there are new ones above. Undo still works for the other file.
 * A file that couldn't be loaded completely can't be saved under its name.
   Regular Meld truncates it.
+* If a file is loaded again before the first time is done, you get the last
+  version. In regular Meld, both texts end up in the same pane.
 * With synchronization points, the comparison is always up to date. Regular Meld
   doesn't update it after an edit, so that the next Alt+Right may overwrite
   other lines than the ones it shows.

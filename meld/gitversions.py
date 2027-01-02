@@ -22,8 +22,18 @@ the next commit: copying a part of a change, or editing the text.
 """
 
 import enum
+import logging
 import os
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Optional,
+    Tuple,
+)
 
 from gi.repository import Gio, GLib, Gtk
 
@@ -44,6 +54,9 @@ from meld.vc.staging import (
 
 if TYPE_CHECKING:
     from meld.filediff import FileDiff
+
+
+log = logging.getLogger(__name__)
 
 
 class View(enum.Enum):
@@ -163,6 +176,11 @@ class GitVersions:
 
     # In a comparison
 
+    @property
+    def doc(self) -> Optional["FileDiff"]:
+        """The tab that shows this, if it still does"""
+        return self._doc
+
     def attach(self, doc: "FileDiff", bar: Gtk.Box) -> None:
         """Take over a comparison that shows our files"""
         if doc is not self._doc:
@@ -222,63 +240,40 @@ class GitVersions:
         if button.get_active() and view is not self.view:
             self.show(view)
 
-    def _find_unsaved(self, panes: List[int]) -> List[int]:
+    def find_unsaved(self, view: View) -> List[int]:
+        """Get panes with unsaved text that another view doesn't have"""
+        return self._select_unsaved(self._find_replaced(view))
+
+    def _select_unsaved(self, panes: List[int]) -> List[int]:
         assert self._doc
         return [
             pane for pane in panes
             if self._doc.textbuffer[pane].get_modified()]
 
-    def _save_first(
-        self, panes: List[int], callback: Callable[[], None],
-    ) -> None:
-        """Do something after unsaved changes have been saved"""
-        assert self._doc
-        doc = self._doc
-        unsaved = self._find_unsaved(panes)
-        if not unsaved:
-            callback()
-            return
-        names = [doc.textbuffer[pane].data.label for pane in unsaved]
-        response = modal_dialog(
-            primary=_("Save the changes first?"),
-            secondary=GLib.markup_escape_text(
-                "\n".join(f"  • {name}" for name in names)),
-            buttons=(
-                (_("_Cancel"), Gtk.ResponseType.CANCEL, None),
-                (_("_Save"), Gtk.ResponseType.OK,
-                 Gtk.STYLE_CLASS_SUGGESTED_ACTION),
-            ),
-            parent=doc, messagetype=Gtk.MessageType.QUESTION)
-        if response != Gtk.ResponseType.OK:
-            return
-
-        def go_on() -> None:
-            rest = self._find_unsaved(panes)
-            if rest:
-                doc.save_and_continue(rest[0], go_on)
-            else:
-                callback()
-        go_on()
+    def _find_replaced(self, view: View) -> List[int]:
+        now, wanted = self._get_origins(self.view), self._get_origins(view)
+        return [pane for pane in range(2) if now[pane] is not wanted[pane]]
 
     def show(self, view: View) -> None:
-        """Switch to two other versions"""
+        """Switch to two other versions, in all tabs of this repository"""
         assert self._doc
-        now, wanted = self._get_origins(self.view), self._get_origins(view)
-        panes = [pane for pane in range(2) if now[pane] is not wanted[pane]]
-        self._save_first(panes, lambda: self._switch(view, panes))
+        show_everywhere(self.staged.root, view, self._doc)
         # If it didn't work, or not yet
         self._mark_view()
 
-    def _switch(self, view: View, panes: List[int]) -> None:
+    def switch(self, view: View) -> None:
+        """Switch to two other versions, just here
+
+        :raises StagingError: if they can't be loaded. Then nothing changes.
+        """
+        if self._doc and view is not self.view:
+            self._load_panes(view, self._find_replaced(view))
+
+    def _load_panes(self, view: View, panes: List[int]) -> None:
         doc = self._doc
-        if not doc:
-            return
+        assert doc
         origins = self._get_origins(view)
-        try:
-            files = {pane: self._load(origins[pane]) for pane in panes}
-        except StagingError as err:
-            self._show_error(err)
-            return
+        files = {pane: self._load(origins[pane]) for pane in panes}
         self.view, self._is_outdated = view, False
         meta = self.get_meta()
         doc.replace_versions(
@@ -286,14 +281,14 @@ class GitVersions:
             keep_view=True)
         doc.set_meta({**doc.meta, **meta})
 
-    def _show_error(self, err: StagingError) -> None:
-        error_dialog(
-            _("Git can’t do this right now"), GLib.markup_escape_text(str(err)))
-
     def reload(self) -> None:
         """Show what Git has now, for example after a commit"""
-        if self._doc:
-            self._switch(self.view, self._get_panes())
+        if not self._doc:
+            return
+        try:
+            self._load_panes(self.view, self._get_panes())
+        except StagingError as err:
+            show_error(err)
 
     def _get_panes(self) -> List[int]:
         """Get the panes with something from Git"""
@@ -315,7 +310,7 @@ class GitVersions:
         if is_current:
             self._clear_message()
             return
-        unsaved = self._find_unsaved(self._get_panes())
+        unsaved = self._select_unsaved(self._get_panes())
         if not unsaved:
             self.reload()
             return
@@ -376,13 +371,22 @@ class GitVersions:
         self._doc.meta["patch"] = self.get_meta()["patch"]
         self._clear_message()
 
-    def start_commit(self) -> None:
-        """Commit what's staged, after asking for a message"""
+    def find_unstaged_text(self) -> List[int]:
+        """Get the pane of the staged version if it has unsaved changes"""
         assert self._doc
-        staged = [
+        return [
             pane for pane, buf in enumerate(self._doc.textbuffer[:2])
-            if buf.data.staged_file]
-        self._save_first(staged, self._commit)
+            if buf.data.staged_file and buf.get_modified()]
+
+    def start_commit(self) -> None:
+        """Commit what's staged, after asking for a message
+
+        This is about all files, so nothing should be forgotten in other tabs.
+        """
+        assert self._doc
+        save_first(
+            self._doc, find_open(self.staged.root),
+            GitVersions.find_unstaged_text, self._commit)
 
     def _commit(self) -> None:
         doc = self._doc
@@ -404,7 +408,7 @@ class GitVersions:
                 return
             output = commit(root, message)
         except StagingError as err:
-            self._show_error(err)
+            show_error(err)
             return
         doc.msgarea_mgr[1].add_dismissable_msg(
             "emblem-ok-symbolic", _("Committed"),
@@ -413,14 +417,118 @@ class GitVersions:
         update_lists()
 
 
+def show_error(err: StagingError) -> None:
+    error_dialog(
+        _("Git can’t do this right now"), GLib.markup_escape_text(str(err)))
+
+
+def find_pages() -> Iterator[Gtk.Widget]:
+    """Get what's in all tabs of all windows"""
+    app = Gio.Application.get_default()
+    for window in app.get_windows() if app else ():
+        notebook = getattr(window, "notebook", None)
+        yield from notebook.get_children() if notebook else ()
+
+
+def find_open(root: str) -> List[GitVersions]:
+    """Get the comparisons of files in a repository that are open now"""
+    root = os.path.realpath(root)
+    found = []
+    for page in find_pages():
+        versions = getattr(page, "meta", {}).get("versions")
+        if versions and os.path.realpath(versions.staged.root) == root:
+            found.append(versions)
+    return found
+
+
+def find_view(root: str) -> View:
+    """Find out what the user wants to see of the files in a repository"""
+    for versions in find_open(root):
+        return versions.view
+    return View.All
+
+
+def save_first(
+    parent: Gtk.Widget, all_versions: List[GitVersions],
+    find_unsaved: Callable[[GitVersions], List[int]],
+    callback: Callable[[], None],
+) -> None:
+    """Do something after unsaved changes have been saved, if the user agrees
+
+    :param find_unsaved: Gets those panes of a comparison that matter
+    """
+    def find_all() -> List[Tuple["FileDiff", int]]:
+        return [
+            (versions.doc, pane) for versions in all_versions
+            if versions.doc for pane in find_unsaved(versions)]
+
+    unsaved = find_all()
+    if not unsaved:
+        callback()
+        return
+    names = [doc.textbuffer[pane].data.label for doc, pane in unsaved]
+    response = modal_dialog(
+        primary=_("Save the changes first?"),
+        secondary=GLib.markup_escape_text(
+            "\n".join(f"  • {name}" for name in names)),
+        buttons=(
+            (_("_Cancel"), Gtk.ResponseType.CANCEL, None),
+            (_("_Save"), Gtk.ResponseType.OK,
+             Gtk.STYLE_CLASS_SUGGESTED_ACTION),
+        ),
+        parent=parent, messagetype=Gtk.MessageType.QUESTION)
+    if response != Gtk.ResponseType.OK:
+        return
+
+    def go_on() -> None:
+        rest = find_all()
+        if not rest:
+            callback()
+            return
+        doc, pane = rest[0]
+        if not doc.save_and_continue(pane, go_on):
+            # There may be a message that explains it, or has a question
+            notebook = doc.get_parent()
+            notebook.set_current_page(notebook.page_num(doc))
+    go_on()
+
+
+def show_everywhere(
+    root: str, view: View, parent: Gtk.Widget,
+    callback: Callable[[], None] = lambda: None,
+) -> None:
+    """Switch all tabs of a repository to the same view
+
+    The user is either preparing a commit, or looking at what's new.
+
+    :param parent: The tab that the user is in
+    :param callback: What to do afterwards, unless the user changes their mind
+    """
+    # If something is wrong, then it should be about this one
+    everything = sorted(
+        find_open(root), key=lambda versions: versions.doc is not parent)
+
+    def switch() -> None:
+        for versions in everything:
+            try:
+                versions.switch(view)
+            except StagingError as err:
+                if versions.doc is parent:
+                    show_error(err)
+                    return
+                # For example, there's a conflict by now
+                log.warning("Couldn't switch %s: %s", versions.staged.name, err)
+        callback()
+    save_first(
+        parent, everything, lambda versions: versions.find_unsaved(view),
+        switch)
+
+
 def update_lists(path: Optional[str] = None) -> None:
     """Update the lists of changed files in all tabs
 
     :param path: The only file that matters
     """
-    app = Gio.Application.get_default()
-    for window in app.get_windows() if app else ():
-        notebook = getattr(window, "notebook", None)
-        for page in notebook.get_children() if notebook else ():
-            if hasattr(page, "on_staging_changed"):
-                page.on_staging_changed(path)
+    for page in find_pages():
+        if hasattr(page, "on_staging_changed"):
+            page.on_staging_changed(path)
