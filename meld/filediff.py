@@ -389,7 +389,11 @@ class FileDiff(Gtk.Box, MeldDoc):
         self._kept_view: Optional[ViewState] = None
         #: Whether to go to the first change as soon as the files are loaded
         self._is_new = True
-        self._num_loading = 0
+        #: Panes that are being loaded, and how to load something else there
+        #: after that, if somebody has asked for it in the meantime
+        self._loading: Dict[int, Optional[Callable[[], None]]] = {}
+        #: What gets the focus when the user switches to this tab
+        self._focus_later: Optional[MeldSourceView] = None
         self.lines_removed = 0
         self.focus_pane = None
         self.textbuffer = [v.get_buffer() for v in self.textview]
@@ -2664,6 +2668,18 @@ class FileDiff(Gtk.Box, MeldDoc):
         # either a custom label or the fallback
         self.filelabel[pane].props.gfile = gfile
 
+        if pane in self._loading:
+            # Two loaders at the same time would mix up their texts. So the
+            # other one has to finish first, and then it's our turn.
+            self._loading[pane] = lambda: self._start_loading(pane, encoding)
+            return
+        self._loading[pane] = None
+        self._start_loading(pane, encoding)
+
+    def _start_loading(
+        self, pane: int, encoding: Optional[GtkSource.Encoding],
+    ) -> None:
+        buf = self.textbuffer[pane]
         if buf.data.is_special:
             loader = GtkSource.FileLoader.new_from_stream(
                 buf, buf.data.sourcefile, buf.data.gfile.read())
@@ -2676,7 +2692,6 @@ class FileDiff(Gtk.Box, MeldDoc):
         if custom_candidates:
             loader.set_candidate_encodings(custom_candidates)
 
-        self._num_loading += 1
         buf.move_mark_by_name(LOAD_PROGRESS_MARK, buf.get_start_iter())
         cancellable = Gio.Cancellable()
         errors = {}
@@ -2755,6 +2770,21 @@ class FileDiff(Gtk.Box, MeldDoc):
         # *last* here, or the above line length accesses will be incorrect.
         buffer.move_mark(progress_mark, last_it)
 
+    @staticmethod
+    def _clean_up_after_loading(buf: MeldBuffer, err: GLib.Error) -> None:
+        if err.matches(
+                GLib.convert_error_quark(),
+                GLib.ConvertError.ILLEGAL_SEQUENCE):
+            # While there are probably others, this is the main
+            # case where GtkSourceView's loader doesn't finish its
+            # in-progress user-action on error. See bgo#795387 for
+            # the GtkSourceView bug report.
+            #
+            # The handling here is fragile, but it's better than
+            # getting into a non-obvious corrupt state.
+            buf.end_not_undoable_action()
+            buf.end_user_action()
+
     def file_loaded(
         self,
         loader: GtkSource.FileLoader,
@@ -2764,24 +2794,24 @@ class FileDiff(Gtk.Box, MeldDoc):
         gfile = loader.get_location()
         buf = loader.get_buffer()
         pane, errors = user_data
-        self._num_loading -= 1
+
+        load_next = self._loading[pane]
+        if load_next:
+            # Nobody is waiting for this one any more
+            try:
+                loader.load_finish(result)
+            except GLib.Error as err:
+                self._clean_up_after_loading(buf, err)
+            self._loading[pane] = None
+            load_next()
+            return
+        del self._loading[pane]
 
         try:
             loader.load_finish(result)
             buf.data.state = MeldBufferState.LOAD_FINISHED
         except GLib.Error as err:
-            if err.matches(
-                    GLib.convert_error_quark(),
-                    GLib.ConvertError.ILLEGAL_SEQUENCE):
-                # While there are probably others, this is the main
-                # case where GtkSourceView's loader doesn't finish its
-                # in-progress user-action on error. See bgo#795387 for
-                # the GtkSourceView bug report.
-                #
-                # The handling here is fragile, but it's better than
-                # getting into a non-obvious corrupt state.
-                buf.end_not_undoable_action()
-                buf.end_user_action()
+            self._clean_up_after_loading(buf, err)
 
             if err.domain == GLib.quark_to_string(
                     GtkSource.FileLoaderError.quark()):
@@ -3092,7 +3122,7 @@ class FileDiff(Gtk.Box, MeldDoc):
         for i in self._merge_files():
             yield i
         view, is_new = self._kept_view, self._is_new
-        if not self._num_loading:
+        if not self._loading:
             # Otherwise, this is going to happen once more
             self._kept_view, self._is_new = None, False
         if view:
@@ -3104,8 +3134,20 @@ class FileDiff(Gtk.Box, MeldDoc):
             focus_pane = self.cursor.pane
         if self.num_panes < 2 or self._is_blank():
             focus_pane = 0
-        self.textview[focus_pane].grab_focus()
+        if self._is_current_tab():
+            self.textview[focus_pane].grab_focus()
+        else:
+            # It gets the focus when the user switches to this tab. Now, this
+            # would take it away from the text that the user is editing.
+            self._focus_later = self.textview[focus_pane]
+            self.on_textview_focus_in_event(self._focus_later, None)
         self.patch_paster.on_compared()
+
+    def _is_current_tab(self) -> bool:
+        notebook = self.get_parent()
+        if not isinstance(notebook, Gtk.Notebook):
+            return True
+        return notebook.get_nth_page(notebook.get_current_page()) is self
 
     def _is_blank(self) -> bool:
         """Whether this comparison is still waiting for its texts"""
@@ -3147,7 +3189,7 @@ class FileDiff(Gtk.Box, MeldDoc):
 
     @property
     def is_loading(self) -> bool:
-        return bool(self._num_loading)
+        return bool(self._loading)
 
     def check_versions(self) -> None:
         """The user is back, and may have used Git in the meantime"""
@@ -3156,6 +3198,9 @@ class FileDiff(Gtk.Box, MeldDoc):
             versions.check()
 
     def on_container_switch_in_event(self, window) -> None:
+        if self._focus_later:
+            # By default, it's the first pane
+            self.focus_pane, self._focus_later = self._focus_later, None
         super().on_container_switch_in_event(window)
         self.check_versions()
 
@@ -3561,11 +3606,16 @@ class FileDiff(Gtk.Box, MeldDoc):
     )
     def save_and_continue(
         self, pane: int, callback: Callable[[], None],
-    ) -> None:
-        """Save a file, and do something else if and when that has worked"""
-        self.save_file(pane)
-        # Saving has only started yet
+    ) -> bool:
+        """Save a file, and do something else if and when that has worked
+
+        :returns: Whether saving has started, rather than having been refused
+        """
+        is_started = self.save_file(pane)
+        # It isn't done yet. And if there's a question about it in the message
+        # area, the user may still agree.
         self._after_saving = pane, callback
+        return is_started
 
     def save_file(self, pane, saveas=False, force_overwrite=False):
         buf = self.textbuffer[pane]
