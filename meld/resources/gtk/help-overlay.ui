@@ -11,145 +11,7 @@
         <child>
           <object class="GtkShortcutsGroup">
             <property name="visible">True</property>
-            <property name="title" translatable="yes" context="shortcut window">Windows and Tabs</property>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">win.new-tab</property>
-                <property name="title" translatable="yes" context="shortcut window">New comparison</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">win.new-blank</property>
-                <property name="title" translatable="yes" context="shortcut window">New blank comparison</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">win.paste-patch</property>
-                <property name="title" translatable="yes" context="shortcut window">Show what the patch in the clipboard does</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">win.close</property>
-                <property name="title" translatable="yes" context="shortcut window">Close a comparison</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">app.quit</property>
-                <property name="title" translatable="yes" context="shortcut window">Quit Meld</property>
-              </object>
-            </child>
-          </object>
-        </child>
-        <child>
-          <object class="GtkShortcutsGroup">
-            <property name="visible">True</property>
-            <property name="title" translatable="yes" context="shortcut window">General</property>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">app.help</property>
-                <property name="title" translatable="yes" context="shortcut window">Show help</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">app.preferences</property>
-                <property name="title" translatable="yes" context="shortcut window">Show preferences</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="accelerator">&lt;primary&gt;question</property>
-                <property name="title" translatable="yes" context="shortcut window">Keyboard shortcuts</property>
-              </object>
-            </child>
-
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">win.gear-menu</property>
-                <property name="title" translatable="yes" context="shortcut window">Open menu</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">win.fullscreen</property>
-                <property name="title" translatable="yes" context="shortcut window">Fullscreen</property>
-              </object>
-            </child>
-          </object>
-        </child>
-        <child>
-          <object class="GtkShortcutsGroup">
-            <property name="visible">True</property>
-            <property name="view">tab</property>
-            <property name="title" translatable="yes" context="shortcut window">Common Actions</property>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">win.stop</property>
-                <property name="title" translatable="yes" context="shortcut window">Stop the current action</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">view.refresh</property>
-                <property name="title" translatable="yes" context="shortcut window">Refresh comparison</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">view.open-external</property>
-                <property name="title" translatable="yes" context="shortcut window">Open externally</property>
-              </object>
-            </child>          </object>
-        </child>
-        <child>
-          <object class="GtkShortcutsGroup">
-            <property name="visible">True</property>
-            <property name="view">tab</property>
-            <property name="title" translatable="yes" context="shortcut window">Panes</property>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">view.previous-pane</property>
-                <property name="title" translatable="yes" context="shortcut window">Previous comparison pane</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">view.next-pane</property>
-                <property name="title" translatable="yes" context="shortcut window">Next comparison pane</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">view.swap-2-panes</property>
-                <property name="title" translatable="yes" context="shortcut window">Swap left and right panes</property>
-              </object>
-            </child>
-          </object>
-        </child>
-        <child>
-          <object class="GtkShortcutsGroup">
-            <property name="visible">True</property>
-            <property name="view">tab</property>
+            <property name="view">file</property>
             <property name="title" translatable="yes" context="shortcut window">Changes</property>
             <child>
               <object class="GtkShortcutsShortcut">
@@ -165,46 +27,186 @@
                 <property name="title" translatable="yes" context="shortcut window">Go to next change</property>
               </object>
             </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.file-push-left</property>
+                <property name="title" translatable="yes" context="shortcut window">Push change or selected text to left</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.file-push-right</property>
+                <property name="title" translatable="yes" context="shortcut window">Push change or selected text to right</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.file-pull-left</property>
+                <property name="title" translatable="yes" context="shortcut window">Pull change from left</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.file-pull-right</property>
+                <property name="title" translatable="yes" context="shortcut window">Pull change from right</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="accelerator">&lt;alt&gt;Delete</property>
+                <property name="title" translatable="yes" context="shortcut window">Delete change</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="visible">True</property>
+            <property name="view">file</property>
+            <property name="title" translatable="yes" context="shortcut window">Parts of a Change</property>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.split-change</property>
+                <property name="title" translatable="yes" context="shortcut window">Split change</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.split-change-into-words</property>
+                <property name="title" translatable="yes" context="shortcut window">Split change within lines</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.join-change</property>
+                <property name="title" translatable="yes" context="shortcut window">Undo splitting, step by step</property>
+              </object>
+            </child>
           </object>
         </child>
         <child>
           <object class="GtkShortcutsGroup">
             <property name="visible">True</property>
             <property name="view">tab</property>
-            <property name="title" translatable="yes" context="shortcut window">Tabs</property>
+            <property name="title" translatable="yes" context="shortcut window">Panes</property>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
-                <property name="accelerator">&lt;primary&gt;&lt;alt&gt;Page_Up</property>
-                <property name="title" translatable="yes" context="shortcut window">Go to previous tab</property>
+                <property name="action-name">view.previous-pane</property>
+                <property name="title" translatable="yes" context="shortcut window">Same place in the previous pane</property>
               </object>
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
-                <property name="accelerator">&lt;primary&gt;&lt;alt&gt;Page_Down</property>
-                <property name="title" translatable="yes" context="shortcut window">Go to next tab</property>
+                <property name="action-name">view.next-pane</property>
+                <property name="title" translatable="yes" context="shortcut window">Same place in the next pane</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="visible">True</property>
+            <property name="view">file</property>
+            <property name="title" translatable="yes" context="shortcut window">Patches</property>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">win.paste-patch</property>
+                <property name="title" translatable="yes" context="shortcut window">Show what the patch in the clipboard does</property>
               </object>
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
-                <property name="accelerator">&lt;alt&gt;0...9</property>
-                <property name="title" translatable="yes" context="shortcut window">Switch to tab</property>
+                <property name="accelerator">Return</property>
+                <property name="title" translatable="yes" context="shortcut window">Compare the selected file</property>
               </object>
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
-                <property name="accelerator">&lt;shift&gt;&lt;primary&gt;&lt;alt&gt;Page_Up</property>
-                <property name="title" translatable="yes" context="shortcut window">Move tab left</property>
+                <property name="action-name">view.patch-apply-selected</property>
+                <property name="title" translatable="yes" context="shortcut window">Apply the patch to the selected files</property>
               </object>
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
-                <property name="accelerator">&lt;shift&gt;&lt;primary&gt;&lt;alt&gt;Page_Down</property>
-                <property name="title" translatable="yes" context="shortcut window">Move tab right</property>
+                <property name="action-name">view.patch-apply-all</property>
+                <property name="title" translatable="yes" context="shortcut window">Apply the patch to all files that it fits</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="visible">True</property>
+            <property name="view">file</property>
+            <property name="title" translatable="yes" context="shortcut window">Git</property>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.stage-changes</property>
+                <property name="title" translatable="yes" context="shortcut window">Show what isn’t staged yet</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="accelerator">&lt;primary&gt;S</property>
+                <property name="title" translatable="yes" context="shortcut window">Save the staged version</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.vc-commit</property>
+                <property name="title" translatable="yes" context="shortcut window">Commit to version control</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.vc-console-visible</property>
+                <property name="title" translatable="yes" context="shortcut window">Show/hide console output</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="visible">True</property>
+            <property name="view">file</property>
+            <property name="title" translatable="yes" context="shortcut window">Conflicts</property>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.file-previous-conflict</property>
+                <property name="title" translatable="yes" context="shortcut window">Previous conflict</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.file-next-conflict</property>
+                <property name="title" translatable="yes" context="shortcut window">Next conflict</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.file-finish-conflict</property>
+                <property name="title" translatable="yes" context="shortcut window">Mark conflict as done</property>
               </object>
             </child>
           </object>
@@ -290,7 +292,7 @@
           <object class="GtkShortcutsGroup">
             <property name="visible">True</property>
             <property name="view">file</property>
-            <property name="title" translatable="yes" context="shortcut window">File comparison</property>
+            <property name="title" translatable="yes" context="shortcut window">Saving</property>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
@@ -312,83 +314,13 @@
                 <property name="title" translatable="yes" context="shortcut window">Save all files in comparison</property>
               </object>
             </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">view.file-previous-conflict</property>
-                <property name="title" translatable="yes" context="shortcut window">Previous conflict</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">view.file-next-conflict</property>
-                <property name="title" translatable="yes" context="shortcut window">Next conflict</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">view.file-finish-conflict</property>
-                <property name="title" translatable="yes" context="shortcut window">Mark conflict as done</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">view.file-push-left</property>
-                <property name="title" translatable="yes" context="shortcut window">Push change to left</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">view.file-push-right</property>
-                <property name="title" translatable="yes" context="shortcut window">Push change to right</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">view.split-change</property>
-                <property name="title" translatable="yes" context="shortcut window">Split change</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">view.split-change-into-words</property>
-                <property name="title" translatable="yes" context="shortcut window">Split change within lines</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">view.join-change</property>
-                <property name="title" translatable="yes" context="shortcut window">Undo splitting, step by step</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">view.stage-changes</property>
-                <property name="title" translatable="yes" context="shortcut window">Show what isn’t staged yet</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">view.file-pull-left</property>
-                <property name="title" translatable="yes" context="shortcut window">Pull change from left</property>
-              </object>
-            </child>
-            <child>
-              <object class="GtkShortcutsShortcut">
-                <property name="visible">True</property>
-                <property name="action-name">view.file-pull-right</property>
-                <property name="title" translatable="yes" context="shortcut window">Pull change from right</property>
-              </object>
-            </child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="visible">True</property>
+            <property name="view">file</property>
+            <property name="title" translatable="yes" context="shortcut window">Keeping Both Versions</property>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
@@ -417,11 +349,46 @@
                 <property name="title" translatable="yes" context="shortcut window">Copy change below right</property>
               </object>
             </child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="visible">True</property>
+            <property name="view">tab</property>
+            <property name="title" translatable="yes" context="shortcut window">Common Actions</property>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
-                <property name="accelerator">&lt;alt&gt;Delete</property>
-                <property name="title" translatable="yes" context="shortcut window">Delete change</property>
+                <property name="action-name">win.stop</property>
+                <property name="title" translatable="yes" context="shortcut window">Stop the current action</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.refresh</property>
+                <property name="title" translatable="yes" context="shortcut window">Refresh comparison</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.open-external</property>
+                <property name="title" translatable="yes" context="shortcut window">Open externally</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="accelerator">F8</property>
+                <property name="title" translatable="yes" context="shortcut window">Show filters</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">view.swap-2-panes</property>
+                <property name="title" translatable="yes" context="shortcut window">Swap left and right panes</property>
               </object>
             </child>
             <child>
@@ -437,7 +404,7 @@
           <object class="GtkShortcutsGroup">
             <property name="visible">True</property>
             <property name="view">file</property>
-            <property name="title" translatable="yes" context="shortcut window">Folder comparison</property>
+            <property name="title" translatable="yes" context="shortcut window">Folder Comparison</property>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
@@ -456,7 +423,7 @@
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
                 <property name="accelerator">Delete</property>
-                <property name="title" translatable="yes" context="shortcut window">Delete change</property>
+                <property name="title" translatable="yes" context="shortcut window">Delete</property>
               </object>
             </child>
             <child>
@@ -478,27 +445,41 @@
         <child>
           <object class="GtkShortcutsGroup">
             <property name="visible">True</property>
-            <property name="view">file</property>
-            <property name="title" translatable="yes" context="shortcut window">Patches</property>
+            <property name="view">tab</property>
+            <property name="title" translatable="yes" context="shortcut window">Tabs</property>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
-                <property name="accelerator">Return</property>
-                <property name="title" translatable="yes" context="shortcut window">Compare the selected file</property>
+                <property name="accelerator">&lt;primary&gt;&lt;alt&gt;Page_Up</property>
+                <property name="title" translatable="yes" context="shortcut window">Go to previous tab</property>
               </object>
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
-                <property name="action-name">view.patch-apply-selected</property>
-                <property name="title" translatable="yes" context="shortcut window">Apply the patch to the selected files</property>
+                <property name="accelerator">&lt;primary&gt;&lt;alt&gt;Page_Down</property>
+                <property name="title" translatable="yes" context="shortcut window">Go to next tab</property>
               </object>
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
-                <property name="action-name">view.patch-apply-all</property>
-                <property name="title" translatable="yes" context="shortcut window">Apply the patch to all files that it fits</property>
+                <property name="accelerator">&lt;alt&gt;0...9</property>
+                <property name="title" translatable="yes" context="shortcut window">Switch to tab</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="accelerator">&lt;shift&gt;&lt;primary&gt;&lt;alt&gt;Page_Up</property>
+                <property name="title" translatable="yes" context="shortcut window">Move tab left</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="accelerator">&lt;shift&gt;&lt;primary&gt;&lt;alt&gt;Page_Down</property>
+                <property name="title" translatable="yes" context="shortcut window">Move tab right</property>
               </object>
             </child>
           </object>
@@ -506,27 +487,74 @@
         <child>
           <object class="GtkShortcutsGroup">
             <property name="visible">True</property>
-            <property name="view">file</property>
-            <property name="title" translatable="yes" context="shortcut window">Version control comparison</property>
+            <property name="title" translatable="yes" context="shortcut window">Windows and Tabs</property>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
-                <property name="action-name">view.stage-changes</property>
-                <property name="title" translatable="yes" context="shortcut window">Stage changes</property>
+                <property name="action-name">win.new-tab</property>
+                <property name="title" translatable="yes" context="shortcut window">New comparison</property>
               </object>
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
-                <property name="action-name">view.vc-commit</property>
-                <property name="title" translatable="yes" context="shortcut window">Commit to version control</property>
+                <property name="action-name">win.new-blank</property>
+                <property name="title" translatable="yes" context="shortcut window">New blank comparison</property>
               </object>
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
-                <property name="action-name">view.vc-console-visible</property>
-                <property name="title" translatable="yes" context="shortcut window">Show/hide console output</property>
+                <property name="action-name">win.close</property>
+                <property name="title" translatable="yes" context="shortcut window">Close a comparison</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">app.quit</property>
+                <property name="title" translatable="yes" context="shortcut window">Quit Meld</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="visible">True</property>
+            <property name="title" translatable="yes" context="shortcut window">General</property>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">app.help</property>
+                <property name="title" translatable="yes" context="shortcut window">Show help</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">app.preferences</property>
+                <property name="title" translatable="yes" context="shortcut window">Show preferences</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="accelerator">&lt;primary&gt;question</property>
+                <property name="title" translatable="yes" context="shortcut window">Keyboard shortcuts</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">win.gear-menu</property>
+                <property name="title" translatable="yes" context="shortcut window">Open menu</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
+                <property name="action-name">win.fullscreen</property>
+                <property name="title" translatable="yes" context="shortcut window">Fullscreen</property>
               </object>
             </child>
           </object>

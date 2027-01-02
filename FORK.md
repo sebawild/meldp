@@ -206,7 +206,7 @@ details:
 * a page with a plus or minus: a file with a patch applied or taken back
 * a page with dots: what a patch expects to find
 * branches: the two versions of a merge, and the result
-* lines without a page: text that isn't in any file
+* a dashed page: text that isn't in any file
 
 ## Folders
 
