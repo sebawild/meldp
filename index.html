@@ -72,6 +72,9 @@ ol.steps li::before{content:counter(s);position:absolute;left:0;top:.08em;width:
 ol.steps pre{margin:8px 0 0}
 dl.keys{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:18px 0}
 dl.keys dt,dl.keys dd{margin:0}
+dl.icons{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px 32px;margin:18px 0}
+dl.icons div{display:grid;grid-template-columns:34px 1fr;gap:14px;align-items:center}
+dl.icons dt,dl.icons dd{margin:0} dl.icons img{display:block;width:32px;height:auto}
 .note{font-size:.875em;color:var(--ink-soft)}
 
 footer{border-top:1px solid var(--rule-soft);padding:22px 0 40px;font-size:.875em;color:var(--ink-soft)}
@@ -148,7 +151,7 @@ git show some-branch | meldp --patch -  # right out of Git</pre></li>
     <h3>Right from the clipboard</h3>
     <p>Somebody has sent you a patch for a file, or you’ve found one on a web page? Copy it, open the file
       (<code>meldp runs.tex</code>), and press <kbd>Ctrl+Shift+V</kbd>. In the view of
-      a folder or repository, <em>Paste Patch</em> lists all files in the patch, and how well they fit.</p>
+      a folder or repository, the button <em>Paste Patch</em> lists all files in the patch, and how well they fit.</p>
     <figure class="shot">
       <a href="img/paste.png"><img src="img/paste.png" width="2200" height="800" loading="lazy"
         alt="Two panes with “runs.tex — with the patch” on the left and the file itself on the right. Two lines are different. Above, there are two equations: “new version = runs.tex + patch” is selected, the other one is “old version + patch = runs.tex”."></a>
@@ -191,7 +194,8 @@ git show some-branch | meldp --patch -  # right out of Git</pre></li>
       <dt><kbd>Alt+Shift+S</kbd></dt><dd>goes one step back.</dd>
       <dt><kbd>Alt+Page Down</kbd> <kbd>Alt+Page Up</kbd></dt><dd>move the cursor to the same part on the other side.</dd>
     </dl>
-    <p>Then go on as before. The parts are changes like all the others, and the rest of the file stays as it is.</p>
+    <p>Then go on as before. The parts are changes like all the others, and the rest of the file stays as it is.
+      <kbd>Ctrl+?</kbd> shows these shortcuts and all others.</p>
     <figure class="shot">
       <a href="img/part-lines.png"><img src="img/part-lines.png" width="1908" height="324" loading="lazy"
         alt="A change of four lines that is split in two. The second half has an orange box on both sides: two lines on the left, three on the right."></a>
@@ -219,9 +223,25 @@ git show some-branch | meldp --patch -  # right out of Git</pre></li>
       <figcaption>The first change is staged, and three are left. Green means that it’s the staging area and not a
         file.</figcaption>
     </figure>
-    <p><em>Staged</em> shows what the commit is going to have, and <em>Commit…</em> commits just that. The icon next to
-      each name says what you’re looking at: a file, a version from the repository, the staging area, a file with a patch
-      applied, or one of the sides of a merge.</p>
+    <p><em>Staged</em> shows what the commit is going to have, and <em>Commit…</em> commits just that, from all files. Have
+      you staged too much? Copy the old text over the staged one there, and save. You can also edit the staged version,
+      for example to leave out a comment that’s only for you.</p>
+    <p>It’s fine to use Git in a terminal at the same time. When you come back, meldp shows what’s staged now, and if you
+      haven’t saved your own choice yet, it asks before replacing anything.</p>
+    <h3>What am I looking at?</h3>
+    <p>With so many versions of the same file, that’s a fair question. There’s an icon next to each name, and the tooltip
+      has the details:</p>
+    <dl class="icons">
+      <div><dt><img src="img/icons/file.png" alt="A page" width="92" height="112"></dt><dd>Your file</dd></div>
+      <div><dt><img src="img/icons/commit.png" alt="A dot on a line" width="92" height="112"></dt><dd>A version from the repository</dd></div>
+      <div><dt><img src="img/icons/staged.png" alt="A page with a green check mark" width="92" height="112"></dt><dd>What the next commit gets</dd></div>
+      <div><dt><img src="img/icons/patched.png" alt="A page with a blue plus" width="92" height="112"></dt><dd>Your file with the patch</dd></div>
+      <div><dt><img src="img/icons/unpatched.png" alt="A page with an orange minus" width="92" height="112"></dt><dd>Your file from before the patch</dd></div>
+      <div><dt><img src="img/icons/expected.png" alt="A page with three dots" width="92" height="112"></dt><dd>What the patch expects to find</dd></div>
+      <div><dt><img src="img/icons/side.png" alt="Two lines that part" width="92" height="112"></dt><dd>One side of a merge</dd></div>
+      <div><dt><img src="img/icons/result.png" alt="Two lines that join" width="92" height="112"></dt><dd>The result of a merge</dd></div>
+      <div><dt><img src="img/icons/text.png" alt="A dashed page" width="92" height="112"></dt><dd>Text that isn’t in any file</dd></div>
+    </dl>
   </section>
 
   <section id="merging">
@@ -277,8 +297,9 @@ git show some-branch | meldp --patch -  # right out of Git</pre></li>
         trash.</li>
       <li>Saving changes the lines that you’ve edited, and nothing else. Line endings stay as they are.</li>
       <li>The old version of a file is there until the new one has reached the disk.</li>
-      <li>If another program has changed a file in the meantime, meldp notices that and asks. Loading the new version
-        keeps the cursor in its line.</li>
+      <li>If another program has changed a file in the meantime, meldp notices that and asks. If you load the new version,
+        you stay at the same place, even if there are new lines above, and you can still undo changes to the other
+        file.</li>
     </ul>
     <p class="note">The details are in <a href="https://github.com/sebawild/meldp/blob/patch-mode/FORK.md">FORK.md</a>.</p>
   </section>
